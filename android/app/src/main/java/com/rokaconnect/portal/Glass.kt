@@ -137,9 +137,14 @@ fun SectionLabel(text: String) =
 
 /** A rounded card that holds one section. */
 @Composable
-fun Section(modifier: Modifier = Modifier, label: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun Section(modifier: Modifier = Modifier, label: String? = null, action: String? = null, onAction: () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth()) {
-        if (label != null) SectionLabel(label)
+        // the label, with an optional small action on the right (e.g. Activity → "Clear")
+        if (label != null && action != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.weight(1f)) { SectionLabel(label) }
+            Text(action, color = Palette.coral, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(CircleShape).pressable(onClick = onAction).padding(horizontal = 10.dp, vertical = 4.dp))
+        } else if (label != null) SectionLabel(label)
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(DS.cardRadius)).background(Palette.surface)
                 .border(1.dp, Palette.line, RoundedCornerShape(DS.cardRadius)).padding(DS.pad),
@@ -297,6 +302,8 @@ object RIcons {
     val shield = icon("shield", "M12 3l8 3v6c0 4.5-3.4 8-8 9c-4.6-1-8-4.5-8-9V6z", "M8.5 12l2.5 2.5L15.5 10")
     val heart = icon("heart", "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z")
     val cable = icon("cable", "M9 2v4", "M15 2v4", "M7 6h10v4a5 5 0 0 1-10 0z", "M12 15v7")
+    val bolt = icon("bolt", "M13 2 3 14h9l-1 8 10-12h-9l1-8z")
+    val wifi = icon("wifi", "M12 20h.01", "M2 8.82a15 15 0 0 1 20 0", "M5 12.86a10 10 0 0 1 14 0", "M8.5 16.43a5 5 0 0 1 7 0")
     val phone = icon("phone", "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z", "M11 18h2")
     val buds = icon("buds", "M7 4a3 3 0 0 0-3 3v3a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3z", "M7 13v6", "M17 4a3 3 0 0 1 3 3v3a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3z", "M17 13v6")
     val lock = icon("lock", "M7 11V8a5 5 0 0 1 10 0v3", "M6 11h12v10H6z")

@@ -221,7 +221,7 @@ fun IslandCard(s: AppState) {
         owner.lifecycle.addObserver(o); onDispose { owner.lifecycle.removeObserver(o) }
     }
     Section(label = "Island") {
-        SwitchRow(RIcons.island, "Dynamic island", "Music and transfers around your camera", on) { want ->
+        SwitchRow(RIcons.island, "Dynamic island", "Transfers and devices around your camera", on) { want ->
             if (want && !IslandBus.canDraw(ctx)) {
                 IslandBus.set(ctx, on = true)
                 overlay.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)))
@@ -232,7 +232,7 @@ fun IslandCard(s: AppState) {
         }
         if (on) {
             Hairline()
-            SwitchRow(RIcons.eye, "Show when idle", "Keep a small pill even with nothing playing", idle) { idle = it; IslandBus.set(ctx, idle = it) }
+            SwitchRow(RIcons.eye, "Show when idle", "Keep a small pill when nothing is moving", idle) { idle = it; IslandBus.set(ctx, idle = it) }
             Hairline()
             // optional fine-tuning on top of the automatic camera fit
             val custom = nudge != 0f || lift != 0f || scale != 1f
@@ -252,7 +252,6 @@ fun IslandCard(s: AppState) {
                     nudge = 0f; lift = 0f; scale = 1f; IslandBus.set(ctx, nudge = 0f, lift = 0f, scale = 1f)
                 }
             }
-            Text("Tap the island for music and sending. Long-press opens the app.", color = Palette.faint, fontSize = 12.sp)
         }
     }
 }
@@ -286,9 +285,6 @@ fun SetupCard() {
     val nearby = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++; BudsLink.start(ctx) }
     data class Step(val title: String, val why: String, val done: Boolean, val open: () -> Unit)
     val steps = listOf(
-        Step("Music on the island", "Notification access — only to read what's playing", PhoneMedia.allowed(ctx)) {
-            go(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        },
         Step("Show over other apps", "Draws the island on top of any app", Settings.canDrawOverlays(ctx)) {
             go(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)))
         },
@@ -325,22 +321,61 @@ fun SetupCard() {
 
 
 /** "USB cable — fastest": shows whether the cable is being used, and how to use it (no USB debugging needed). */
+/** How files travel to the Mac right now — measured on a Galaxy S24 Ultra with the USB 2.0 cable from the box. */
+enum class LinkKind(val title: String, val line: String) {
+    WIFI("Wi-Fi", "15 MB/s"),
+    USB("USB cable", "23 MB/s · 50% faster"),
+    TURBO("USB Turbo", "34 MB/s · 120% faster");
+
+    val icon get() = when (this) { WIFI -> RIcons.wifi; USB -> RIcons.cable; TURBO -> RIcons.bolt }
+
+    companion object {
+        /** Turbo = adb's cable link (USB debugging on); USB = the accessory link; otherwise Wi-Fi. */
+        fun current(): LinkKind = when {
+            AoaLink.serving.value -> USB
+            UsbLink.state.value -> TURBO
+            else -> WIFI
+        }
+    }
+}
+
+/**
+ * The connection card: Wi-Fi · USB cable · USB Turbo side by side. The highlight slides by itself to the one in
+ * use (it follows the cable — nothing to tap), and one short line under it says how fast that one is.
+ */
 @Composable
 fun UsbSection() {
-    val cable = UsbLink.state.value || AoaLink.state.value
-    Section(label = "USB cable — fastest") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Badge(RIcons.cable, 48.dp, cream = cable, tint = if (cable) Palette.coral else Palette.muted)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(if (cable) "Using the USB cable" else "Plug into your Mac", color = Palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                Text(
-                    if (cable) "Sending, receiving and clipboard go through the cable — about 2× faster than Wi-Fi, more with a USB 3 cable."
-                    else "Connect a USB-C cable to the Mac running Rokaconnect. When the phone asks to open Rokaconnect, tick Always and tap OK. No USB debugging needed.",
-                    color = Palette.muted, fontSize = 13.sp,
-                )
+    val kind = LinkKind.current()
+    val reduce = LocalReduceMotion.current
+    Section(label = "Connection") {
+        var width by remember { mutableIntStateOf(0) }
+        val x by androidx.compose.animation.core.animateFloatAsState(kind.ordinal.toFloat(),
+            if (reduce) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(dampingRatio = 0.75f, stiffness = 380f), label = "link")
+        Box(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(20.dp)).background(Palette.raised).padding(4.dp)
+            .onSizeChanged { width = it.width }) {
+            // the sliding highlight: cream for USB, the brand gradient for Turbo, a quiet lift for Wi-Fi
+            if (width > 0) Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((x * width / 3f).toInt(), 0) }
+                .fillMaxHeight().fillMaxWidth(1f / 3f).clip(RoundedCornerShape(16.dp))
+                .then(when (kind) {
+                    LinkKind.TURBO -> Modifier.background(Palette.gradient)
+                    LinkKind.USB -> Modifier.background(Palette.cream)
+                    LinkKind.WIFI -> Modifier.background(Palette.surface)
+                }))
+            Row(Modifier.fillMaxSize()) {
+                LinkKind.values().forEach { k ->
+                    val on = k == kind
+                    val c = when { !on -> Palette.muted; k == LinkKind.WIFI -> Palette.ink; else -> Palette.onAccent }
+                    Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        androidx.compose.material3.Icon(k.icon, null, tint = c, modifier = Modifier.size(20.dp))
+                        Text(k.title, color = c, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                    }
+                }
             }
-            if (cable) Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(Palette.good))
+        }
+        // one short line, only for the one in use
+        androidx.compose.animation.AnimatedContent(kind, label = "line") { k ->
+            Text(k.line, color = Palette.muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }

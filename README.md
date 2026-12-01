@@ -39,10 +39,11 @@
 ### Android app
 - **Send photos and files** to the Mac in one tap, or with Share → Rokaconnect from any app.
 - **Receive automatically.** Files the Mac sends are saved to `Downloads/Rokaconnect`, even with the app closed.
-- **Phone island.** A small island around the camera hole that shows music and transfers over any app.
+- **Phone island.** A small island around the camera hole that shows transfers over any app.
   It finds the camera position by itself, with optional fine-tuning.
 - **Clipboard sync** both ways, and a live speed readout while transferring.
-- **Same island design as the Mac:** Music and Devices pages, Galaxy Buds noise control, and Lock Mac / Keep Mac awake.
+- **Same island design as the Mac:** the Devices page with Galaxy Buds noise control, and Lock Mac / Keep Mac awake.
+  (No music on the phone island: Samsung phones already show what's playing in their own pop-up.)
   (If Samsung's Galaxy Wearable app is holding the earbuds, the island shows their battery and a shortcut to its noise control.)
 - **Uses the USB cable by itself** when the phone is plugged into the Mac (USB debugging on).
 
@@ -56,7 +57,7 @@
 - Pairing uses a code from the Mac (scan the QR code). Every transfer is encrypted with AES-256-GCM using a key derived from that code, and each message is accepted only once.
 - Quick Share asks before accepting anything from a nearby device, never opens received links by itself, and marks received files so Gatekeeper checks them.
 - Pairing links ask before replacing a pairing, and passwords copied from password managers are never synced.
-- The Android app reads notifications **only** to show the music that is playing. It never reads or sends your notifications.
+- The Android app does not read your notifications.
 
 ## Requirements
 

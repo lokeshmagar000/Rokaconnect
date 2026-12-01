@@ -55,6 +55,9 @@ final class USBLink: ObservableObject {
                 let serial = String(parts[0]), state = String(parts[1])
                 if state == "unauthorized" { unauthorized = true; continue }
                 guard state == "device" else { continue }
+                // only phones on a real USB cable ("usb:" in the listing) — a phone on wireless debugging would send
+                // through adb over Wi-Fi, which is no faster and must not be shown as the cable
+                guard parts.contains(where: { $0.hasPrefix("usb:") }) else { continue }
                 let model = parts.first { $0.hasPrefix("model:") }.map { $0.dropFirst(6).replacingOccurrences(of: "_", with: " ") } ?? "Android phone"
                 ready.append(Phone(id: serial, model: model))
             }
@@ -67,6 +70,9 @@ final class USBLink: ObservableObject {
                 let links = Self.run(adb, ["-s", p.id, "reverse", "--list"]) ?? ""
                 if links.contains("tcp:\(Portal.port)") { self.linked.insert(p.id); continue }
                 if Self.run(adb, ["-s", p.id, "reverse", "tcp:\(Portal.port)", "tcp:\(Portal.port)"]) != nil { self.linked.insert(p.id) }
+                // the port on the phone is taken — by our own no-debugging accessory link: ask it to step aside
+                // (adb is faster); the next check, 3 s later, sets up adb's link
+                else if AOALink.shared.connected { AOALink.shared.askPhoneToStepAside() }
             }
             self.linked.formIntersection(ready.map(\.id))
             DispatchQueue.main.async {

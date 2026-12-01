@@ -20,6 +20,8 @@ final class IslandState: ObservableObject {
 enum IslandMetrics {
     static let ear: CGFloat = 6
     static let compactSide: CGFloat = 27
+    /// The open island is drawn at 90 % — everything in it (text, rings, buttons) shrinks together.
+    static let openScale: CGFloat = 0.9
     static func expandedWidth(notch: CGFloat) -> CGFloat { max(333, notch + 180) }
     /// Open island height: the Devices widget, or the player (both start just below the notch).
     static func expandedHeight(hasTrack: Bool, devices: Bool, notch: CGFloat, buds: Bool = false) -> CGFloat {
@@ -349,8 +351,14 @@ struct IslandView: View {
         return CGSize(width: state.notchWidth + extra + 2 * e, height: state.notchHeight)
     }
 
-    /// The open island's size (also used to keep its content laid out at full size while it closes).
+    /// The open island's size on screen: the full layout at `openScale` (the notch part stays the notch's size).
     var openSize: CGSize {
+        let f = fullOpenSize, s = IslandMetrics.openScale
+        return CGSize(width: f.width * s, height: state.notchHeight + (f.height - state.notchHeight) * s)
+    }
+
+    /// The open island's layout size before scaling (also keeps its content at full size while it closes).
+    var fullOpenSize: CGSize {
         let w = IslandMetrics.expandedWidth(notch: state.notchWidth) + 2 * IslandMetrics.ear
         if hub.consent != nil { return CGSize(width: w, height: state.notchHeight + 104) }
         if !hub.staged.isEmpty { return CGSize(width: w, height: state.notchHeight + 160) }
@@ -398,7 +406,11 @@ struct IslandView: View {
                 else if state.expanded {
                     // keep the open layout at its full size while the shape morphs, so nothing squashes;
                     // it fades in after the island has grown, and out at once when it starts to close
+                    // laid out at full size, then shown at 90 % from the notch down (the notch row stays in place)
                     expanded
+                        .frame(width: fullOpenSize.width - 2 * IslandMetrics.ear, height: fullOpenSize.height, alignment: .top)
+                        .scaleEffect(IslandMetrics.openScale, anchor: .top)
+                        .offset(y: state.notchHeight * (1 - IslandMetrics.openScale))
                         .frame(width: openSize.width - 2 * IslandMetrics.ear, height: openSize.height, alignment: .top)
                         .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.1)),
                                                 removal: .opacity.animation(.easeIn(duration: 0.08))))

@@ -48,42 +48,31 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 // ─────────────────────────────────────────────────────────────────────────────
-// The open phone island — the same design as the Mac's island:
-//   Music page   : artwork across the top fading into black · title · seek bar with a knob · big play button · "Playing on …"
-//   Devices page : battery rings (Mac · phone · earbuds) · earbuds noise control · Lock Mac / Keep Mac awake / Send files / Send photos
-//   Music · Devices tabs at the top while something is playing.
+// The open phone island: a transfer strip while something moves, then the Devices page —
+//   battery rings (Mac · phone · earbuds) · earbuds noise control · Lock Mac / Keep Mac awake / Send files / Send photos.
+//   (No music here: Samsung phones already show what's playing in their own pop-up.)
 // ─────────────────────────────────────────────────────────────────────────────
 
-enum class PhonePage { MUSIC, DEVICES }
+/** The open card is drawn at 88 % — text, rings and buttons all shrink together. */
+const val OPEN_SCALE = 0.88f
 
 /** Height of the open card's content (without the camera clearance). */
 fun pageHeight(m: IslandModel): Dp {
-    val t = PhoneMedia.track.value
     val transfer = if (m.transfer.active) 52.dp else 0.dp
-    val tabs = if (t != null) 38.dp else 0.dp
-    val body = if (t != null && m.page == PhonePage.MUSIC) 222.dp
-        else 222.dp + (if (BudsLink.name.value != null || BudsLink.problem.value == "permission") 46.dp else 0.dp)
-    return transfer + tabs + body
+    val buds = if (BudsLink.name.value != null || BudsLink.problem.value == "permission") 46.dp else 0.dp
+    return transfer + 222.dp + buds
 }
 
-private val Pink = Color(0xFFFF3B5F)
-
-/** The whole open card: hero artwork behind, then tabs + the picked page. */
+/** The whole open card: the transfer strip (while something moves), then the Devices page. */
 @Composable
 fun OpenCard(m: IslandModel, ctx: Context, onTouch: () -> Unit) {
-    val g = m.geo; val k = g.k
-    val t = PhoneMedia.track.value
-    val musicPage = t != null && m.page == PhonePage.MUSIC
-    Box(Modifier.fillMaxSize()) {
-        if (musicPage) Hero(t!!, Modifier.fillMaxWidth().height(g.textTop + 150.dp * k))
-        Column(
-            Modifier.fillMaxSize().padding(top = g.textTop + 8.dp * k, start = 16.dp * k, end = 16.dp * k, bottom = 12.dp * k),
-            verticalArrangement = Arrangement.spacedBy(10.dp * k),
-        ) {
-            if (m.transfer.active) TransferStrip(m.transfer, k)
-            if (t != null) Tabs(m.page, k) { m.page = it; onTouch() }
-            if (musicPage) MusicPage(t!!, ctx, k, onTouch) else DevicesPage(m, ctx, k, onTouch)
-        }
+    val g = m.geo; val k = g.k * OPEN_SCALE
+    Column(
+        Modifier.fillMaxSize().padding(top = g.textTop + 8.dp * k, start = 16.dp * k, end = 16.dp * k, bottom = 12.dp * k),
+        verticalArrangement = Arrangement.spacedBy(10.dp * k),
+    ) {
+        if (m.transfer.active) TransferStrip(m.transfer, k)
+        DevicesPage(m, ctx, k, onTouch)
     }
 }
 
@@ -102,104 +91,6 @@ private fun TransferStrip(s: IslandState, k: Float) {
             }
         }
         Text("${(s.progress * 100).toInt()}%", color = Palette.coral, fontSize = (13 * k).sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
-    }
-}
-
-/** Two small tabs: Music · Devices (picked one in the brand gradient). */
-@Composable
-private fun Tabs(page: PhonePage, k: Float, pick: (PhonePage) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Tab("Music", page == PhonePage.MUSIC, k) { pick(PhonePage.MUSIC) }
-        Tab("Devices", page == PhonePage.DEVICES, k) { pick(PhonePage.DEVICES) }
-    }
-}
-
-@Composable
-private fun Tab(title: String, on: Boolean, k: Float, onClick: () -> Unit) {
-    Box(
-        Modifier.height(28.dp * k).clip(CircleShape)
-            .background(if (on) Palette.gradient else Brush.linearGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0.45f))))
-            .border(1.dp, Color.White.copy(alpha = if (on) 0f else 0.14f), CircleShape)
-            .press(onClick).padding(horizontal = 14.dp * k),
-        contentAlignment = Alignment.Center,
-    ) { Text(title, color = if (on) Palette.onAccent else Color.White.copy(alpha = 0.85f), fontSize = (12 * k).sp, fontWeight = FontWeight.SemiBold) }
-}
-
-/** The song's artwork across the top, fading into black (pink + a faint note when there's no artwork). */
-@Composable
-private fun Hero(t: PhoneTrack, modifier: Modifier) {
-    val accent = remember(t.art) { t.art?.let { avgColor(it) } ?: Pink }
-    Box(modifier.background(accent)) {
-        val art = t.art
-        if (art != null) Image(art.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        else Text("♪", color = Color.White.copy(alpha = 0.25f), fontSize = 72.sp, modifier = Modifier.align(Alignment.Center))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.2f), 0.35f to Color.Transparent, 0.7f to Color.Black.copy(alpha = 0.6f), 1f to Color.Black)))
-    }
-}
-
-private fun avgColor(b: Bitmap): Color = runCatching {
-    val px = Bitmap.createScaledBitmap(b, 1, 1, true).getPixel(0, 0)
-    Color(px).copy(alpha = 1f)
-}.getOrDefault(Pink)
-
-@Composable
-private fun MusicPage(t: PhoneTrack, ctx: Context, k: Float, onTouch: () -> Unit) {
-    var pos by remember { mutableLongStateOf(t.now()) }
-    LaunchedEffect(t) { while (true) { pos = t.now(); delay(500) } }
-    var scrub by remember { mutableStateOf<Float?>(null) }
-    Spacer(Modifier.height(30.dp * k))
-    // title + artist + the playing app's button
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(t.title, color = Color.White, fontSize = (18 * k).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(t.artist.ifEmpty { appName(ctx, t.app) }, color = Color.White.copy(alpha = 0.65f), fontSize = (13 * k).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        AppIconButton(ctx, t.app, 38.dp * k) { onTouch() }
-    }
-    // seek bar with a knob; drag or tap to jump
-    if (t.duration > 0) {
-        val frac = scrub ?: (pos.toFloat() / t.duration).coerceIn(0f, 1f)
-        var width by remember { mutableIntStateOf(1) }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(
-                Modifier.fillMaxWidth().height(18.dp).onSizeChanged { width = it.width }
-                    .pointerInput(t.duration) {
-                        detectTapGestures { o -> onTouch(); PhoneMedia.seek((o.x / width * t.duration).toLong()) }
-                    }
-                    .pointerInput(t.duration) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { o -> onTouch(); scrub = (o.x / width).coerceIn(0f, 1f) },
-                            onHorizontalDrag = { c, _ -> scrub = (c.position.x / width).coerceIn(0f, 1f) },
-                            onDragEnd = { scrub?.let { PhoneMedia.seek((it * t.duration).toLong()) }; scrub = null },
-                        )
-                    },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)))
-                Box(Modifier.fillMaxWidth(frac).height(4.dp).clip(CircleShape).background(Color.White))
-                val knob by animateDpAsState(if (scrub != null) 16.dp else 12.dp, label = "knob")
-                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((frac * width - knob.toPx() / 2).toInt(), 0) }.size(knob).clip(CircleShape).background(Color.White))
-            }
-            Row {
-                Text(fmt(scrub?.let { (it * t.duration).toLong() } ?: pos), color = Color.White.copy(alpha = 0.55f), fontSize = (11 * k).sp)
-                Spacer(Modifier.weight(1f))
-                Text("-" + fmt(t.duration - (scrub?.let { (it * t.duration).toLong() } ?: pos)), color = Color.White.copy(alpha = 0.55f), fontSize = (11 * k).sp)
-            }
-        }
-    }
-    // back · big white play/pause · forward
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        GlyphButton(MediaGlyph.PREV, 40.dp * k) { onTouch(); PhoneMedia.previous() }
-        Box(Modifier.size(52.dp * k).clip(CircleShape).background(Color.White).press { onTouch(); PhoneMedia.playPause() }, contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(20.dp * k)) { drawGlyph(if (t.playing) MediaGlyph.PAUSE else MediaGlyph.PLAY, Color.Black) }
-        }
-        GlyphButton(MediaGlyph.NEXT, 40.dp * k) { onTouch(); PhoneMedia.next() }
-    }
-    // where the sound is playing
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Text("Playing on ${outputName(ctx)}", color = Color.White.copy(alpha = 0.8f), fontSize = (12 * k).sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.1f)).padding(horizontal = 14.dp, vertical = 6.dp))
     }
 }
 
@@ -306,31 +197,6 @@ private fun ActionPill(icon: ImageVector, title: String, active: Boolean, k: Flo
 }
 
 @Composable
-private fun GlyphButton(glyph: MediaGlyph, size: Dp, onClick: () -> Unit) {
-    Box(Modifier.size(size).clip(CircleShape).press(onClick), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(size * 0.5f)) { drawGlyph(glyph, Color.White) }
-    }
-}
-
-/** The playing app's own icon; tap opens that app. */
-@Composable
-private fun AppIconButton(ctx: Context, pkg: String, size: Dp, onTouch: () -> Unit) {
-    val icon = remember(pkg) { runCatching { ctx.packageManager.getApplicationIcon(pkg) }.getOrNull() }
-    val bmp = remember(icon) {
-        icon?.let { d -> runCatching {
-            Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); d.setBounds(0, 0, 96, 96); d.draw(c) }
-        }.getOrNull() }
-    }
-    Box(Modifier.size(size).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).press {
-        onTouch()
-        ctx.packageManager.getLaunchIntentForPackage(pkg)?.let { runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-    }, contentAlignment = Alignment.Center) {
-        if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.size(size * 0.6f))
-    }
-}
-
-/** Squeezes a little while pressed. */
-@Composable
 private fun Modifier.press(onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
@@ -355,37 +221,3 @@ private fun rememberPhoneBattery(ctx: Context): Pair<Int?, Boolean> {
 
 /** "Lok Bahadur's Buds2 Pro" → "Buds2 Pro". */
 private fun shortBuds(n: String) = n.substringAfter("'s ").substringAfter("’s ")
-
-private fun appName(ctx: Context, pkg: String) = runCatching {
-    ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString()
-}.getOrDefault("")
-
-/** Where sound is going right now: the Bluetooth earbuds' name, or the phone speaker. */
-private fun outputName(ctx: Context): String {
-    val am = ctx.getSystemService(AudioManager::class.java) ?: return "this phone"
-    val bt = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
-        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
-    }
-    return bt?.productName?.toString()?.let { shortBuds(it) } ?: "this phone"
-}
-
-private fun fmt(ms: Long): String { val s = (ms.coerceAtLeast(0) / 1000).toInt(); return "%d:%02d".format(s / 60, s % 60) }
-
-/** Draws play / pause / next / previous as simple white shapes (no emoji). */
-fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGlyph(glyph: MediaGlyph, color: Color) {
-    val w = size.width; val h = size.height
-    fun tri(x0: Float, x1: Float) {
-        val p = androidx.compose.ui.graphics.Path().apply { moveTo(x0, 0f); lineTo(x1, h / 2); lineTo(x0, h); close() }
-        drawPath(p, color)
-    }
-    fun triBack(x0: Float, x1: Float) {
-        val p = androidx.compose.ui.graphics.Path().apply { moveTo(x1, 0f); lineTo(x0, h / 2); lineTo(x1, h); close() }
-        drawPath(p, color)
-    }
-    when (glyph) {
-        MediaGlyph.PLAY -> tri(w * 0.18f, w * 0.95f)
-        MediaGlyph.PAUSE -> { drawRect(color, Offset(w * 0.18f, 0f), Size(w * 0.22f, h)); drawRect(color, Offset(w * 0.6f, 0f), Size(w * 0.22f, h)) }
-        MediaGlyph.NEXT -> { tri(0f, w * 0.5f); tri(w * 0.5f, w) }
-        MediaGlyph.PREV -> { triBack(0f, w * 0.5f); triBack(w * 0.5f, w) }
-    }
-}

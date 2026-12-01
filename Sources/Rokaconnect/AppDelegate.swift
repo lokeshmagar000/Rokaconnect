@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let p = UserDefaults.standard.string(forKey: "debugOutbox") { TransferHub.shared.addToOutbox([URL(fileURLWithPath: p)]) }
         if let p = UserDefaults.standard.string(forKey: "debugDirect") {    // test aid: send straight to the first phone that checks in
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in
-                if let phone = TransferHub.shared.onlinePhones.first { t.invalidate(); TransferHub.shared.sendToPhone([URL(fileURLWithPath: p)], phone) }
+                if let phone = TransferHub.shared.onlinePhones.first { t.invalidate(); TransferHub.shared.sendToPhone(p.split(separator: "|").map { URL(fileURLWithPath: String($0)) }, phone) }   // several: "a|b|c"
             }
         }
         hubWatch = TransferHub.shared.$consent.receive(on: DispatchQueue.main).sink { [weak self] c in self?.consentChanged(c != nil) }
@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         reposition()
         panel.orderFrontRegardless()
         startTracking()
-        if UserDefaults.standard.bool(forKey: "debugExpanded") { state.expanded = true }   // screenshot aid
+        if UserDefaults.standard.bool(forKey: "debugExpanded") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { state.expanded = true } }   // screenshot aid (after launch settles)
         if UserDefaults.standard.string(forKey: "debugSettings") != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showSettings() } }
         if UserDefaults.standard.bool(forKey: "debugSetup") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.startSetup() } }
         if !UserDefaults.standard.bool(forKey: "onboarded") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.showWelcome() } }

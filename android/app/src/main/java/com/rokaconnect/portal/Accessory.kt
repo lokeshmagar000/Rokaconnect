@@ -30,7 +30,8 @@ import kotlin.concurrent.thread
 // the app works exactly like the adb cable mode — same encrypted protocol, nothing else to change.
 //
 // Wire format (both directions): [stream id: Int32][type: Byte][length: Int32][payload]
-//   type 1 = open · 2 = data · 3 = close · 4 = padding (ignored) · 5 = hello — must match AOALink.swift on the Mac.
+//   type 1 = open · 2 = data · 3 = close · 4 = padding (ignored) · 5 = hello · 6 = step aside (from the Mac: adb's
+//   faster link is ready, free the port for it) — must match AOALink.swift on the Mac.
 // ─────────────────────────────────────────────────────────────────────────────
 
 object AoaLink {
@@ -39,12 +40,15 @@ object AoaLink {
     private const val CLOSE: Byte = 3
     private const val PAD: Byte = 4
     private const val HELLO: Byte = 5          // "the phone app has opened the accessory" (sent once at start)
+    private const val STEP_ASIDE: Byte = 6     // from the Mac: free 127.0.0.1:52341 for adb's faster cable link
     private const val HEADER = 9
 
     @Volatile var active = false
         private set
     /** For the screen: true while the cable link (accessory mode) is up. */
     val state = mutableStateOf(false)
+    /** True while this link carries the app's traffic (false while adb's faster link holds the port). */
+    val serving = mutableStateOf(false)
 
     private val main = Handler(Looper.getMainLooper())
     private var pfd: ParcelFileDescriptor? = null
@@ -68,17 +72,38 @@ object AoaLink {
         main.post { state.value = true }
         thread(isDaemon = true, name = "aoa-usb-read") { readLoop() }
         send(0, HELLO, null, 0, 0)
-        // local door for the app: 127.0.0.1:52341. While adb's cable link holds it (USB debugging on — that path
-        // is faster), keep trying: this link takes over by itself as soon as adb's link goes away.
+        serve(0)
+    }
+
+    /**
+     * Opens the local door for the app: 127.0.0.1:52341. While adb's cable link holds it (USB debugging on — that
+     * path is faster), keep trying: this link takes over by itself as soon as adb's link goes away.
+     * [waitMs]: first give adb this long to take the port (after the Mac asked this link to step aside).
+     */
+    private fun serve(waitMs: Long) {
         thread(isDaemon = true, name = "aoa-accept") {
-            while (active && server == null) {
-                server = runCatching {
+            if (waitMs > 0) Thread.sleep(waitMs)
+            var s: ServerSocket? = null
+            while (active && s == null) {
+                s = runCatching {
                     ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), Portal.PORT)) }
                 }.getOrNull()
-                if (server == null) Thread.sleep(1_000)
+                if (s == null) Thread.sleep(1_000)
             }
-            server?.let { acceptLoop(it) }
+            if (s == null) return@thread
+            server = s
+            main.post { serving.value = true }
+            acceptLoop(s)
         }
+    }
+
+    /** The Mac's adb link is ready: free the port (open transfers keep running) and stand by. */
+    @Synchronized private fun stepAside() {
+        val s = server ?: return
+        server = null
+        main.post { serving.value = false }
+        runCatching { s.close() }
+        serve(6_000)
     }
 
     /**
@@ -107,7 +132,7 @@ object AoaLink {
     @Synchronized fun stop() {
         if (!active) return
         active = false
-        main.post { state.value = false }
+        main.post { state.value = false; serving.value = false }
         runCatching { server?.close() }; server = null
         streams.values.forEach { runCatching { it.close() } }; streams.clear()
         runCatching { input?.close() }; runCatching { output?.close() }; runCatching { pfd?.close() }
@@ -152,6 +177,7 @@ object AoaLink {
                     when (type) {
                         DATA -> streams[id]?.let { s -> runCatching { s.getOutputStream().write(acc, off + HEADER, len) }.onFailure { streams.remove(id); runCatching { s.close() } } }
                         CLOSE -> streams.remove(id)?.let { s -> runCatching { s.shutdownOutput() }; runCatching { s.close() } }
+                        STEP_ASIDE -> stepAside()
                     }
                     off += HEADER + len
                 }

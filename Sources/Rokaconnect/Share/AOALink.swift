@@ -13,10 +13,12 @@ import IOUSBHost
 // Wire format on the USB channel (both directions): [stream id: UInt32][type: UInt8][length: UInt32][payload]
 //   type 1 = open (phone opened a new connection) · 2 = data · 3 = close · 4 = padding (ignored)
 //   type 5 = hello (the phone app has opened the accessory — the link counts as connected from here)
+//   type 6 = step aside (Mac → phone: adb's faster cable link is ready — free 127.0.0.1:52341 for it; the
+//            accessory stays open and takes over again by itself if adb goes away)
 // ─────────────────────────────────────────────────────────────────────────────
 
 enum AOAFrame {
-    static let open: UInt8 = 1, data: UInt8 = 2, close: UInt8 = 3, pad: UInt8 = 4, hello: UInt8 = 5
+    static let open: UInt8 = 1, data: UInt8 = 2, close: UInt8 = 3, pad: UInt8 = 4, hello: UInt8 = 5, stepAside: UInt8 = 6
     static let header = 9
 
     static func make(_ id: UInt32, _ type: UInt8, _ payload: UnsafeRawBufferPointer? = nil) -> Data {
@@ -48,6 +50,17 @@ final class AOALink: ObservableObject {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.queue.async { self?.scan() } }
         queue.async { self.scan() }
+    }
+
+    /// USB debugging is on and adb is ready, but this link holds the phone's port: ask the phone to free it,
+    /// so the faster adb link (USB Turbo) takes over. At most every 10 s.
+    private var lastStepAside = Date.distantPast
+    func askPhoneToStepAside() {
+        queue.async {
+            guard let s = self.session, Date().timeIntervalSince(self.lastStepAside) > 10 else { return }
+            self.lastStepAside = Date()
+            s.stepAside()
+        }
     }
 
     /// Only switch phones once an Android phone with the Rokaconnect app has been seen (so a friend's phone
@@ -110,6 +123,9 @@ final class AOALink: ObservableObject {
 
 /// One plugged-in accessory phone: two bulk pipes, and the connections multiplexed over them.
 final class AOASession {
+    /// Tells the phone to free its local port for adb's faster link (see AOAFrame type 6).
+    func stepAside() { send(AOAFrame.make(0, AOAFrame.stepAside)) }
+
     private let device: IOUSBHostDevice
     private let interface: IOUSBHostInterface
     private let inPipe: IOUSBHostPipe

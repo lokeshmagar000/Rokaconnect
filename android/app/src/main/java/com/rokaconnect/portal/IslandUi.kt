@@ -75,19 +75,16 @@ class IslandModel {
     /** Bumped when a transfer starts or finishes → the pill gives a little bounce. */
     var bump by mutableIntStateOf(0)
     /** Music or Devices, in the open card (Devices whenever nothing is playing). */
-    var page by mutableStateOf(PhonePage.MUSIC)
     var onOpen: (String?) -> Unit = {}
 }
 
 /** What can be "live" in the closed island. */
 sealed class Live {
     data class Transfer(val s: IslandState) : Live()
-    data class Music(val t: PhoneTrack) : Live()
 }
 
 fun liveList(m: IslandModel): List<Live> = buildList {
     if (m.transfer.active || m.transfer.done) add(Live.Transfer(m.transfer))
-    PhoneMedia.track.value?.takeIf { it.playing }?.let { add(Live.Music(it)) }
 }
 
 /** The island's three shapes. */
@@ -105,7 +102,7 @@ fun hasSplit(live: List<Live>) = live.size >= 2
 
 fun cardHeight(m: IslandModel): Dp {
     val g = m.geo
-    return g.textTop + (pageHeight(m) + 20.dp) * g.k       // page content + top/bottom padding
+    return g.textTop + (pageHeight(m) + 20.dp) * (g.k * OPEN_SCALE)       // page content + top/bottom padding
 }
 
 
@@ -113,7 +110,7 @@ fun cardHeight(m: IslandModel): Dp {
 fun targetSize(m: IslandModel): Pair<Dp, Dp> {
     val g = m.geo
     return when (shapeOf(m)) {
-        IslandShapeKind.OPEN -> g.expW to cardHeight(m)
+        IslandShapeKind.OPEN -> g.expW * OPEN_SCALE to cardHeight(m)
         IslandShapeKind.COMPACT -> compactWidth(g, liveList(m)) to g.idleH
     }
 }
@@ -218,7 +215,6 @@ private fun Compact(primary: Live?, g: IslandGeo) {
             when (primary) {
                 is Live.Transfer -> Text(if (primary.s.done) (if (primary.s.incoming) "Saved" else "Sent") else "${(primary.s.progress * 100).toInt()}%",
                     color = if (primary.s.done) Color(0xFF7CF29C) else Color(0xFF66DCFF), fontSize = (12 * g.k).sp, fontWeight = FontWeight.Bold)
-                is Live.Music -> Waveform(true, Modifier.size(22.dp * g.k, 14.dp * g.k))
             }
         }
     }
@@ -228,7 +224,6 @@ private fun Compact(primary: Live?, g: IslandGeo) {
 private fun LiveIcon(l: Live, size: Dp) {
     when (l) {
         is Live.Transfer -> ProgressRing(l.s, size)
-        is Live.Music -> l.t.art?.let { Image(it.asImageBitmap(), null, Modifier.size(size).clip(RoundedCornerShape(size / 4)), contentScale = ContentScale.Crop) }
             ?: Waveform(true, Modifier.size(size * 0.8f, size * 0.55f))   // no artwork: just the moving bars
     }
 }
@@ -262,5 +257,5 @@ fun Waveform(playing: Boolean, modifier: Modifier) {
 
 // ── the open card ────────────────────────────────────────────────────────────
 
-enum class MediaGlyph { PLAY, PAUSE, NEXT, PREV }
+
 

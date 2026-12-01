@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -97,6 +98,17 @@ class AppState(val ctx: Context) {
     var autoReceive by mutableStateOf(Link.autoReceive(ctx))
     val pendingShares = mutableStateListOf<Uri>()
     var pendingText by mutableStateOf<String?>(null)
+
+    /**
+     * Sends run here, on their own: nothing on the screen can cancel them. (They used to run inside the screen's
+     * "something was shared" watcher, which restarted — and so cancelled the send — as soon as the queue was
+     * emptied, so Share → Rokaconnect with several files sent only the first one.) One batch at a time, in order;
+     * they also finish if you leave the app.
+     */
+    private val sendScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
+    private val sendLock = kotlinx.coroutines.sync.Mutex()
+    fun sendInBackground(uris: List<Uri>) { sendScope.launch { sendLock.withLock { send(uris) } } }
+    fun sendTextInBackground(text: String) { sendScope.launch { sendLock.withLock { sendText(text) } } }
 
     /** USB cable first (fastest), then a manual address, then the first Mac found on the network. */
     val target: Pair<String, Int>?
@@ -189,7 +201,7 @@ class AppState(val ctx: Context) {
     /** Sends now if connected; otherwise queues and sends as soon as the Mac is found. */
     fun queueOrSend(uris: List<Uri>, scope: kotlinx.coroutines.CoroutineScope) {
         if (uris.isEmpty()) return
-        if (macName != null) scope.launch { send(uris) }
+        if (macName != null) sendInBackground(uris)
         else { pendingShares.addAll(uris); message = "Will send as soon as your Mac is found" }
     }
 
@@ -282,8 +294,9 @@ fun PortalScreen(s: AppState) {
         )
     }    // things shared into the app from other apps go out as soon as a Mac is reachable
     LaunchedEffect(connected, s.pendingShares.size, s.pendingText) {
-        if (connected && s.pendingShares.isNotEmpty()) { val list = s.pendingShares.toList(); s.pendingShares.clear(); s.send(list) }
-        if (connected) s.pendingText?.let { t -> s.pendingText = null; s.sendText(t) }
+        // hand the batch to the background sender (emptying the queue restarts this watcher — that must not stop the send)
+        if (connected && s.pendingShares.isNotEmpty()) { val list = s.pendingShares.toList(); s.pendingShares.clear(); s.sendInBackground(list) }
+        if (connected) s.pendingText?.let { t -> s.pendingText = null; s.sendTextInBackground(t) }
     }
 
     AppScreen {
@@ -298,11 +311,10 @@ fun PortalScreen(s: AppState) {
                     ActionTile(RIcons.photo, "Photos", "Send to Mac", Modifier.weight(1f)) { pickPhotos() }
                     ActionTile(RIcons.folder, "Files", "Send to Mac", Modifier.weight(1f)) { picker.launch(arrayOf("*/*")) }
                 }
-                Text(
-                    if (connected) "Tip: Share → Rokaconnect from any app also works." else "Not connected — what you pick is sent once your Mac is found.",
-                    color = if (connected) Palette.muted else Palette.warn, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp),
-                )
-                ActivitySection(s)
+                // only when it matters: what happens to files picked while the Mac isn't reachable
+                if (!connected) Text("Not connected — what you pick is sent once your Mac is found.",
+                    color = Palette.warn, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp))
+                if (s.transfers.isNotEmpty()) ActivitySection(s)       // hidden until something was sent or received
                 UsbSection()
                 if (s.macFiles.isNotEmpty()) MacFilesSection(s)
                 SyncSection(s)
@@ -342,7 +354,7 @@ fun Header(s: AppState) {
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(if (connected && UsbLink.state.value) "Connected by cable · fastest" else if (connected) "Connected" else if (s.key == null) "Rokaconnect" else "Waiting", color = Palette.muted, fontSize = 12.sp)
+                    Text(if (connected) "Connected · " + LinkKind.current().title else if (s.key == null) "Rokaconnect" else "Waiting", color = Palette.muted, fontSize = 12.sp)
                     Text(text, color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 LevelBars(active = connected)
@@ -370,14 +382,9 @@ fun LevelBars(active: Boolean) {
 /** Sent and received items, newest first, with a gradient progress bar while moving. */
 @Composable
 fun ActivitySection(s: AppState) {
-    Section(label = "Activity") {
-        if (s.transfers.isEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Badge(RIcons.up, tint = Palette.muted)
-                Spacer(Modifier.width(14.dp))
-                Text("Files you send or receive show up here.", color = Palette.muted, fontSize = 14.sp)
-            }
-        }
+    // "Clear" removes finished items, so the list doesn't get messy (anything still moving stays)
+    val finished = s.transfers.any { !it.status.endsWith("…") }
+    Section(label = "Activity", action = if (finished) "Clear" else null, onAction = { TransferLog.clearFinished() }) {
         s.transfers.take(12).forEachIndexed { i, t ->
             if (i > 0) Hairline()
             val moving = t.progress in 0.001f..0.999f

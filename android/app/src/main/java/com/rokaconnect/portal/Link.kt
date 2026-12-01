@@ -49,6 +49,9 @@ object TransferLog {
         }
     }
 
+    /** Activity → Clear: removes finished and failed items (anything still moving stays). */
+    fun clearFinished() = main.post { items.removeAll { !it.status.endsWith("…") } }
+
     fun flyNow(uri: Uri?, incoming: Boolean) = main.post { fly.value = Fly(System.nanoTime(), uri, incoming) }
 }
 
