@@ -42,6 +42,10 @@ object AoaLink {
     private const val HELLO: Byte = 5          // "the phone app has opened the accessory" (sent once at start)
     private const val STEP_ASIDE: Byte = 6     // from the Mac: free 127.0.0.1:52341 for adb's faster cable link
     private const val HEADER = 9
+    /** Biggest frame the Mac ever sends (data comes in 256 KB pieces at most). Bigger = broken or hostile device. */
+    private const val MAX_PAYLOAD = 1 shl 20
+    /** Most connections at once over the cable (the app itself uses a handful). */
+    private const val MAX_STREAMS = 64
 
     @Volatile var active = false
         private set
@@ -143,6 +147,7 @@ object AoaLink {
     private fun acceptLoop(s: ServerSocket) {
         while (active) {
             val sock = runCatching { s.accept() }.getOrNull() ?: break
+            if (streams.size >= MAX_STREAMS) { runCatching { sock.close() }; continue }     // too many at once
             val id = nextId.getAndIncrement()
             sock.tcpNoDelay = true
             streams[id] = sock
@@ -173,6 +178,8 @@ object AoaLink {
                 var off = 0
                 while (have - off >= HEADER) {
                     val id = readInt(acc, off); val type = acc[off + 4]; val len = readInt(acc, off + 5)
+                    // a frame our Mac app never sends (e.g. a fake "Rokaconnect" charger): close the link
+                    if (len < 0 || len > MAX_PAYLOAD) throw java.io.IOException("bad frame")
                     if (have - off - HEADER < len) break
                     when (type) {
                         DATA -> streams[id]?.let { s -> runCatching { s.getOutputStream().write(acc, off + HEADER, len) }.onFailure { streams.remove(id); runCatching { s.close() } } }

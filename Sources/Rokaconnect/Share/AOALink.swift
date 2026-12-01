@@ -20,6 +20,11 @@ import IOUSBHost
 enum AOAFrame {
     static let open: UInt8 = 1, data: UInt8 = 2, close: UInt8 = 3, pad: UInt8 = 4, hello: UInt8 = 5, stepAside: UInt8 = 6
     static let header = 9
+    /// Biggest frame either side ever sends (data comes in 128 KB pieces). Anything bigger means a broken or
+    /// hostile device on the cable — the link is closed instead of collecting memory without end.
+    static let maxPayload = 1 << 20
+    /// Most connections at once over the cable (the phone app uses a handful).
+    static let maxStreams = 64
 
     static func make(_ id: UInt32, _ type: UInt8, _ payload: UnsafeRawBufferPointer? = nil) -> Data {
         var d = Data(capacity: header + (payload?.count ?? 0))
@@ -39,7 +44,7 @@ final class AOALink: ObservableObject {
     @Published private(set) var connected = false
 
     /// USB vendor IDs of Android phone makers (only these are ever asked to switch — never keyboards, disks…).
-    private let androidVendors: Set<Int> = [0x04E8, 0x18D1, 0x2717, 0x2A70, 0x22D9, 0x22B8, 0x12D1, 0x0FCE, 0x1004,
+    static let androidVendors: Set<Int> = [0x04E8, 0x18D1, 0x2717, 0x2A70, 0x22D9, 0x22B8, 0x12D1, 0x0FCE, 0x1004,
                                             0x0BB4, 0x2D95, 0x0B05, 0x17EF, 0x2B4C, 0x1949, 0x0E8D]
     private let queue = DispatchQueue(label: "rokaconnect.aoa", qos: .utility)
     private var asked = Set<UInt64>()           // USB devices already asked to switch (each plug-in is a new one)
@@ -84,7 +89,7 @@ final class AOALink: ObservableObject {
                                              DispatchQueue.main.async { self?.connected = false }
                                          })
                 }
-            } else if androidVendors.contains(vid), knowsAndroidPhone, !asked.contains(entry) {
+            } else if Self.androidVendors.contains(vid), knowsAndroidPhone, !asked.contains(entry) {
                 asked.insert(entry)
                 Self.switchToAccessory(svc)
             }
@@ -118,6 +123,24 @@ final class AOALink: ObservableObject {
 
     static func intProp(_ svc: io_service_t, _ key: String) -> Int {
         (IORegistryEntryCreateCFProperty(svc, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Int) ?? -1
+    }
+
+    /// Speed of the USB link to the plugged-in Android phone, in Mb/s (480 = USB 2, 5000+ = USB 3), or nil when
+    /// no phone is on a cable. Read from macOS's USB registry ("UsbLinkSpeed"), so it shows what the cable really
+    /// negotiated — a USB 2 cable on a USB 3 phone reads 480.
+    static func phoneCableMbps() -> Int? {
+        var it: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &it) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(it) }
+        var best: Int?
+        while case let svc = IOIteratorNext(it), svc != 0 {
+            defer { IOObjectRelease(svc) }
+            let vid = intProp(svc, "idVendor")
+            guard vid == 0x18D1 || androidVendors.contains(vid) else { continue }
+            let bps = intProp(svc, "UsbLinkSpeed")
+            if bps > 0 { best = max(best ?? 0, bps / 1_000_000) }
+        }
+        return best
     }
 }
 
@@ -186,6 +209,7 @@ final class AOASession {
                 let id = acc.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: off, as: UInt32.self)) }
                 let type = acc[acc.startIndex + off + 4]
                 let len = Int(acc.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: off + 5, as: UInt32.self)) })
+                guard len <= AOAFrame.maxPayload else { end(); return }          // not a frame our phone app sends
                 guard acc.count - off - AOAFrame.header >= len else { break }
                 let start = acc.startIndex + off + AOAFrame.header
                 handle(id, type, acc[start..<start + len])
@@ -201,14 +225,18 @@ final class AOASession {
             if !sawPhone { sawPhone = true; onConnected() }
         case AOAFrame.open:
             if !sawPhone { sawPhone = true; onConnected() }
+            // one socket per stream id, and only so many at once
+            lock.lock(); let busy = sockets[id] != nil || sockets.count >= AOAFrame.maxStreams; lock.unlock()
+            if busy { send(AOAFrame.make(id, AOAFrame.close)); return }
             guard let fd = Self.connectToPortal() else { send(AOAFrame.make(id, AOAFrame.close)); return }
             lock.lock(); sockets[id] = fd; lock.unlock()
             Thread { [self] in pumpSocket(id, fd) }.start()
         case AOAFrame.data:
             lock.lock(); let fd = sockets[id]; lock.unlock()
-            guard let fd else { return }
+            guard let fd, !payload.isEmpty else { return }          // an empty data frame has nothing to write
             payload.withUnsafeBytes { raw in
-                var p = raw.baseAddress!, left = raw.count
+                guard var p = raw.baseAddress else { return }
+                var left = raw.count
                 while left > 0 { let w = Darwin.write(fd, p, left); if w <= 0 { break }; p += w; left -= w }
             }
         case AOAFrame.close:

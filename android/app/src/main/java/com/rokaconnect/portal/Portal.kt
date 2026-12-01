@@ -119,6 +119,8 @@ class PortalConnection(host: String, port: Int, private val key: ByteArray) : Cl
 /** Measures speed for the status line ("12.4 MB/s"), updated about twice a second. */
 class Speedometer(private val report: (String) -> Unit) {
     private val start = System.nanoTime(); private var last = 0L
+    /** A finished transfer: remember how fast this link really was (see [SpeedLog]). */
+    fun finish(ctx: Context, bytes: Long) = SpeedLog.record(ctx, bytes, (System.nanoTime() - start) / 1e9)
     fun tick(bytes: Long) {
         val now = System.nanoTime()
         if (now - last < 500_000_000L) return
@@ -182,6 +184,7 @@ class PortalClient(private val ctx: Context, private val host: String, private v
         // the Mac's island asked to ring this phone ("Ring phone")
         if (j.optBoolean("ring", false)) PhoneRinger.start(ctx)
         // the Mac's battery and Keep-awake state, for the island's Devices page
+        MacState.setCable(j.optInt("cable", 0))      // the USB cable's real speed (Mb/s), 0 = not on a cable
         if (j.has("macBattery")) MacState.update(j.optInt("macBattery", -1), j.optBoolean("macCharging"), j.optBoolean("macAwake"), j.optString("mac", "Mac"))
         j.optString("mac", "Mac") to files
     }
@@ -242,6 +245,7 @@ class PortalClient(private val ctx: Context, private val host: String, private v
             } finally { reader.interrupt() }
             if (sent != size) throw PortalException("File changed while sending")
             expectOk(conn)
+            speed.finish(ctx, sent)
         }
         name
     }
@@ -281,6 +285,7 @@ class PortalClient(private val ctx: Context, private val host: String, private v
                     }
                 } finally { queue.put(END); writer.join() }
                 failure?.let { throw it }
+                speed.finish(ctx, got)
             }
             conn.sendFrame("OK".toByteArray())
             values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)

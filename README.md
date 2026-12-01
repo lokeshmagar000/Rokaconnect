@@ -122,7 +122,10 @@ Measured on a Galaxy S24 Ultra with the USB 2.0 cable that comes in the box (300
 | USB cable, phone → Mac | 34.6 MB/s |
 | USB cable, Mac → phone | 33.4 MB/s (adb) · 22.9 MB/s (no USB debugging) |
 
-That cable is the limit (USB 2.0, 480 Mb/s). A USB 3 data cable lets the phone's USB 3.2 port go much faster.
+That cable is the limit (USB 2.0, 480 Mb/s): Rokaconnect reaches about 90 % of what the link itself carries
+(raw Wi-Fi 17.5 MB/s, raw USB Turbo 37.4 MB/s), and the Mac side handles over 1 GB/s. A USB 3 data cable lets the
+phone's USB 3.2 port go much faster. The Connection card shows which cable you have (USB 2 or USB 3) and how many
+times faster than Wi-Fi it is; for a USB 3 cable it measures this on your first big transfer.
 
 ## Good to know
 

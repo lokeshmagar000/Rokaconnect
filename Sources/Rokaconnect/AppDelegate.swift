@@ -47,18 +47,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         TransferHub.shared.startClipboardWatch()   // automatic Mac → phone clipboard
         _ = EQManager.shared        // start the equalizer at launch (it used to wait until Settings → Media was opened)
         if Settings.shared.androidShare { NearbyShare.shared.start() }
+        #if DEBUG   // test aids that send files or skip Quick Share's consent: never in the build people install
         if UserDefaults.standard.bool(forKey: "debugShareSelfTest") { NearbyShare.shared.selfTest() }
+        #endif
         #if DEBUG   // diagnostics for test builds only: report what the EQ hears
         if UserDefaults.standard.bool(forKey: "debugEQPeak") {
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in NSLog("[EQ] peak %.5f status %@", EQManager.peak, EQManager.shared.status); EQManager.peak = 0 }
         }
         #endif
+        #if DEBUG   // test aids: offer / send a file to the phone at launch
         if let p = UserDefaults.standard.string(forKey: "debugOutbox") { TransferHub.shared.addToOutbox([URL(fileURLWithPath: p)]) }
         if let p = UserDefaults.standard.string(forKey: "debugDirect") {    // test aid: send straight to the first phone that checks in
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in
                 if let phone = TransferHub.shared.onlinePhones.first { t.invalidate(); TransferHub.shared.sendToPhone(p.split(separator: "|").map { URL(fileURLWithPath: String($0)) }, phone) }   // several: "a|b|c"
             }
         }
+        #endif
         hubWatch = TransferHub.shared.$consent.receive(on: DispatchQueue.main).sink { [weak self] c in self?.consentChanged(c != nil) }
         stagedWatch = TransferHub.shared.$staged.receive(on: DispatchQueue.main).sink { [weak self] s in if !s.isEmpty { self?.forceOpen() } }
         applyCorners()

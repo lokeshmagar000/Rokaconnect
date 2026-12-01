@@ -321,11 +321,9 @@ fun SetupCard() {
 
 
 /** "USB cable — fastest": shows whether the cable is being used, and how to use it (no USB debugging needed). */
-/** How files travel to the Mac right now — measured on a Galaxy S24 Ultra with the USB 2.0 cable from the box. */
-enum class LinkKind(val title: String, val line: String) {
-    WIFI("Wi-Fi", "15 MB/s"),
-    USB("USB cable", "23 MB/s · 50% faster"),
-    TURBO("USB Turbo", "34 MB/s · 120% faster");
+/** How files travel to the Mac right now. */
+enum class LinkKind(val title: String) {
+    WIFI("Wi-Fi"), USB("USB cable"), TURBO("USB Turbo");
 
     val icon get() = when (this) { WIFI -> RIcons.wifi; USB -> RIcons.cable; TURBO -> RIcons.bolt }
 
@@ -337,6 +335,28 @@ enum class LinkKind(val title: String, val line: String) {
             else -> WIFI
         }
     }
+}
+
+/**
+ * The one short line under the connection switch: how it's connected, and how many times faster than Wi-Fi.
+ * USB 2 uses what was measured on a Galaxy S24 Ultra (accessory link 1.5×, USB Turbo 2× Wi-Fi). A USB 3 cable
+ * says "fastest" until a real transfer over it has measured how much faster it is — no made-up numbers.
+ */
+fun linkLine(ctx: android.content.Context, kind: LinkKind): String {
+    val mbps = MacState.cable.value
+    val cable = when { mbps >= 5000 -> "USB 3 cable"; mbps > 0 -> "USB 2 cable"; else -> "USB cable" }
+    if (kind == LinkKind.WIFI) return "Connected over Wi-Fi"
+    val key = SpeedLog.key()
+    val wifi = SpeedLog.measured(ctx, "WIFI") ?: 15.5f
+    val times: Float? = SpeedLog.measured(ctx, key)?.let { it / wifi }?.takeIf { mbps >= 5000 }   // USB 3: measured only
+        ?: when (key) { "USB2" -> 1.5f; "TURBO2" -> 2f; else -> null }
+    return if (times == null) "$cable · fastest" else "$cable · ${fmtTimes(times)} faster"
+}
+
+/** 1.5 → "1.5×", 2.0 → "2×", 12.3 → "12×". */
+private fun fmtTimes(t: Float): String = when {
+    t >= 10f -> "${t.toInt()}×"
+    else -> { val r = Math.round(t * 2) / 2f; if (r % 1f == 0f) "${r.toInt()}×" else "$r×" }
 }
 
 /**
@@ -373,8 +393,10 @@ fun UsbSection() {
             }
         }
         // one short line, only for the one in use
-        androidx.compose.animation.AnimatedContent(kind, label = "line") { k ->
-            Text(k.line, color = Palette.muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.fillMaxWidth(),
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val line = linkLine(ctx, kind).also { MacState.cable.value }      // reads the cable state, so it updates
+        androidx.compose.animation.AnimatedContent(line, label = "line") { l ->
+            Text(l, color = Palette.muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.fillMaxWidth(),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }

@@ -152,6 +152,8 @@ final class PortalReceiver: ObservableObject {
                 return (p.level, p.charging, KeepAwake.shared.on)
             }
             if let mac { reply["macBattery"] = mac.0; reply["macCharging"] = mac.1; reply["macAwake"] = mac.2 }
+            // the USB cable's real speed (Mb/s), so the phone can say "USB 2 cable" or "USB 3 cable"
+            if let mbps = AOALink.phoneCableMbps() { reply["cable"] = mbps }
             try await conn.sendFrame(try JSONSerialization.data(withJSONObject: reply), key)
             return
         }

@@ -484,7 +484,9 @@ fun fieldColors() = OutlinedTextFieldDefaults.colors(
 fun ConnectionCard(s: AppState) {
     var host by remember { mutableStateOf(s.manualHost) }
     Section(label = "Connection") {
-        Expandable(RIcons.link, "Paired Mac", "Code ${Portal.pretty(s.code)}") {
+        // only the last 4 characters: the code is the key to everything sent, so it never shows in full here
+        // (anyone glancing at the phone or a screenshot could otherwise pair as you)
+        Expandable(RIcons.link, "Paired Mac", "Code ••••-••••-" + Portal.pretty(s.code).takeLast(4)) {
             if (s.finder.macs.isNotEmpty()) Text("Found on Wi-Fi: " + s.finder.macs.joinToString { it.name }, color = Palette.muted, fontSize = 13.sp)
             OutlinedTextField(value = host, onValueChange = { host = it; s.saveManualHost(it) }, singleLine = true, shape = RoundedCornerShape(16.dp),
                 label = { Text("Mac address (only if not found)") }, placeholder = { Text("192.168.1.20", color = Palette.faint) },

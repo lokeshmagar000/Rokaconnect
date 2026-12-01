@@ -55,6 +55,32 @@ object TransferLog {
     fun flyNow(uri: Uri?, incoming: Boolean) = main.post { fly.value = Fly(System.nanoTime(), uri, incoming) }
 }
 
+/**
+ * How fast each link really was, measured on finished transfers of 20 MB or more (smaller ones are mostly setup
+ * time). Kept per link and cable type, as a running average, in this app's private storage.
+ */
+object SpeedLog {
+    private fun prefs(c: Context) = c.getSharedPreferences("speeds", Context.MODE_PRIVATE)
+    /** "WIFI", "USB2", "USB3", "TURBO2", "TURBO3" — the link in use right now. */
+    fun key(): String {
+        val usb3 = MacState.cable.value >= 5000
+        return when (LinkKind.current()) {
+            LinkKind.WIFI -> "WIFI"
+            LinkKind.USB -> if (usb3) "USB3" else "USB2"
+            LinkKind.TURBO -> if (usb3) "TURBO3" else "TURBO2"
+        }
+    }
+    fun record(c: Context, bytes: Long, secs: Double) {
+        if (bytes < 20L * 1024 * 1024 || secs <= 0) return
+        val mbs = (bytes / 1048576.0 / secs).toFloat()
+        val p = prefs(c); val k = key()
+        val old = p.getFloat(k, 0f)
+        p.edit().putFloat(k, if (old <= 0f) mbs else old * 0.7f + mbs * 0.3f).apply()
+    }
+    /** Measured MB/s for a link, or null if nothing big went over it yet. */
+    fun measured(c: Context, k: String): Float? = prefs(c).getFloat(k, 0f).takeIf { it > 0f }
+}
+
 /** What the Mac last told us about itself (battery, Keep awake), for the island's Devices page. */
 object MacState {
     val battery = mutableStateOf(-1)          // -1 = not known yet
@@ -63,6 +89,10 @@ object MacState {
     val name = mutableStateOf("Mac")
     private val main = Handler(Looper.getMainLooper())
     fun update(b: Int, c: Boolean, a: Boolean, n: String) = main.post { battery.value = b; charging.value = c; awake.value = a; name.value = n }
+
+    /** Speed of the USB cable to the Mac in Mb/s, as the Mac reads it (480 = USB 2, 5000+ = USB 3; 0 = unknown). */
+    val cable = mutableStateOf(0)
+    fun setCable(mbps: Int) = main.post { if (cable.value != mbps) cable.value = mbps }
 
     /** Sends a command to the Mac in the background ("lock", "awake-on", "awake-off"). */
     fun command(ctx: Context, name: String, done: (Boolean) -> Unit = {}) {
