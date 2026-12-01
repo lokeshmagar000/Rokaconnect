@@ -472,8 +472,17 @@ struct IslandView: View {
                 case .output: Image(systemName: output.icon).font(.system(size: 13))
                 case .done: Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundStyle(.green)
                         .transition(.scale.combined(with: .opacity))
-                case .share: Image(systemName: hub.active?.direction == .outgoing ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
-                    .font(.system(size: 14)).foregroundStyle(Brand.coral)
+                case .share:
+                    // a progress ring around the arrow (the right side shows the live speed)
+                    ZStack {
+                        Circle().stroke(Brand.coral.opacity(0.25), lineWidth: 2)
+                        Circle().trim(from: 0, to: max(0.02, hub.active?.progress ?? 0))
+                            .stroke(Brand.coral, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+                        Image(systemName: hub.active?.direction == .outgoing ? "arrow.up" : "arrow.down")
+                            .font(.system(size: 8, weight: .bold)).foregroundStyle(Brand.coral)
+                    }
+                    .frame(width: 16, height: 16)
+                    .animation(.linear(duration: 0.3), value: hub.active?.progress)
                 case .none: EmptyView()
                 }
             }
@@ -487,8 +496,12 @@ struct IslandView: View {
                 case .output: Text(output.name).font(.system(size: 10.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 4)
                 case .done: Text(hub.justFinished?.direction == .incoming ? "Saved" : "Sent")
                         .font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
-                case .share: Text(hub.active?.state == .waiting ? "…" : "\(Int((hub.active?.progress ?? 0) * 100))%")
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundStyle(Brand.coral)
+                case .share:
+                    // live speed while moving ("34.6 MB/s"), the percentage until the speed is known
+                    let t = hub.active
+                    Text(t?.state == .waiting ? "…" : (t?.rateText.isEmpty == false ? t!.rateText : "\(Int((t?.progress ?? 0) * 100))%"))
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit()).foregroundStyle(Brand.coral)
+                        .lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
                 case .none: EmptyView()
                 }
             }

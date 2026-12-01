@@ -20,6 +20,12 @@ final class TransferHub: ObservableObject {
         var state: State = .active
         var files: [URL] = []
         let date = Date()
+        /// Size of the whole transfer in bytes (0 = not known), and its live speed in MB/s while it moves.
+        var total: Int64 = 0
+        var rate: Double = 0
+        var movingSince: Date?
+        /// "34.6 MB/s" while moving, "" when not known yet.
+        var rateText: String { rate > 0 ? String(format: rate >= 100 ? "%.0f MB/s" : "%.1f MB/s", rate) : "" }
         var icon: String {
             switch channel { case .android: "candybarphone"; case .iphone: "iphone"; case .web: "qrcode" }
         }
@@ -161,8 +167,9 @@ final class TransferHub: ObservableObject {
     // MARK: records (always call on main)
 
     @discardableResult
-    func begin(_ dir: Direction, _ channel: Channel, peer: String, title: String, state: State = .active, file: URL? = nil) -> UUID {
-        let t = Transfer(direction: dir, channel: channel, peer: peer, title: title, state: state)
+    func begin(_ dir: Direction, _ channel: Channel, peer: String, title: String, state: State = .active, file: URL? = nil, size: Int64 = 0) -> UUID {
+        var t = Transfer(direction: dir, channel: channel, peer: peer, title: title, state: state)
+        t.total = size
         if dir == .outgoing { landing.launch(file: file, label: title) }
         transfers.insert(t, at: 0)
         if transfers.count > 50 { transfers.removeLast(transfers.count - 50) }
@@ -174,7 +181,19 @@ final class TransferHub: ObservableObject {
         change(&transfers[i])
     }
 
-    func progress(_ id: UUID, _ p: Double) { update(id) { $0.progress = p; if $0.state == .waiting { $0.state = .active } } }
+    /// Progress 0…1; also works out the live speed (bytes moved since the first progress ÷ seconds).
+    func progress(_ id: UUID, _ p: Double) {
+        update(id) {
+            $0.progress = p
+            if $0.state == .waiting { $0.state = .active }
+            guard $0.total > 0, p > 0 else { return }
+            if $0.movingSince == nil { $0.movingSince = Date(); return }
+            let secs = Date().timeIntervalSince($0.movingSince!)
+            if secs > 0.4 { $0.rate = p * Double($0.total) / 1_048_576 / secs }
+        }
+    }
+    /// Sets the size once it's known (Quick Share learns it after the offer).
+    func setTotal(_ id: UUID, _ bytes: Int64) { update(id) { $0.total = bytes } }
 
     func finish(_ id: UUID, files: [URL] = [], error: String? = nil) {
         update(id) {

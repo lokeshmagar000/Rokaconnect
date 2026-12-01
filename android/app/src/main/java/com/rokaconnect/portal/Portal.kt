@@ -256,6 +256,9 @@ class PortalClient(private val ctx: Context, private val host: String, private v
         val meta = JSONObject(String(conn.recvFrame(), Charsets.UTF_8))
         if (meta.has("error")) throw PortalException("The Mac stopped offering this file")
         val name = meta.getString("name"); val size = meta.getLong("size")
+        // a file bigger than the phone's free space would only fail at the very end (after maybe 50 GB): stop now
+        val free = runCatching { android.os.StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        if (size > free - 512L * 1024 * 1024) throw PortalException("Not enough space on this phone")
         val resolver = ctx.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)

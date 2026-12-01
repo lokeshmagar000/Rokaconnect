@@ -19,8 +19,8 @@ android {
         applicationId = "com.rokaconnect.portal"
         minSdk = 29
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.2.0"
+        versionCode = 21
+        versionName = "1.2.1"
     }
     signingConfigs {
         if (signing.getProperty("storeFile") != null) create("release") {

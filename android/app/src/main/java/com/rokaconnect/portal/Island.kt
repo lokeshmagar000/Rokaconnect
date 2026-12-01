@@ -47,7 +47,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 
 /** What the island shows. Updated from the app or the service, drawn by the overlay. */
-data class IslandState(val title: String = "", val progress: Float = 0f, val incoming: Boolean = false, val active: Boolean = false, val done: Boolean = false)
+/** What the island shows about a transfer. `rate` is the live speed, e.g. "34.6 MB/s" ("" until known). */
+data class IslandState(val title: String = "", val progress: Float = 0f, val incoming: Boolean = false, val active: Boolean = false, val done: Boolean = false, val rate: String = "")
 
 enum class IslandPosition(val label: String) { CAMERA("Camera"), LEFT("Left"), RIGHT("Right"), BOTTOM("Bottom") }
 

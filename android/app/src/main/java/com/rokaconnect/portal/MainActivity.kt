@@ -208,7 +208,7 @@ class AppState(val ctx: Context) {
     suspend fun send(uris: List<Uri>) {
         val c = client() ?: run { pendingShares.addAll(uris); message = "Will send as soon as your Mac is found"; return }
         for (u in uris) {
-            val id = TransferLog.start(u.lastPathSegment ?: "File", incoming = false, status = "Sending…")
+            val id = TransferLog.start(displayName(u), incoming = false, status = "Sending…")
             TransferLog.flyNow(u, incoming = false)
             try {
                 val name = withContext(Dispatchers.IO) { c.sendFile(u, onRate = { r -> TransferLog.rate(id, "Sending", r) }) { p -> TransferLog.progress(id, p) } }
@@ -216,6 +216,12 @@ class AppState(val ctx: Context) {
             } catch (e: Exception) { TransferLog.failed(id, e.message ?: "Failed") }
         }
     }
+
+    /** The file's real name ("holiday.mp4"), not its internal address ("raw:/storage/emulated/0/…"). */
+    private fun displayName(u: Uri): String =
+        runCatching { ctx.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
+            ?: u.lastPathSegment?.substringAfterLast('/') ?: "File"
 
     suspend fun sendText(text: String) {
         val c = client() ?: run { pendingText = text; message = "Will send as soon as your Mac is found"; return }

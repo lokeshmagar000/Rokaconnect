@@ -90,7 +90,11 @@ private fun TransferStrip(s: IslandState, k: Float) {
                 Box(Modifier.fillMaxWidth(s.progress.coerceIn(0f, 1f)).fillMaxHeight().background(Palette.gradient))
             }
         }
-        Text("${(s.progress * 100).toInt()}%", color = Palette.coral, fontSize = (13 * k).sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
+        // percentage, and the live speed under it while moving
+        Column(horizontalAlignment = Alignment.End) {
+            Text("${(s.progress * 100).toInt()}%", color = Palette.coral, fontSize = (13 * k).sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
+            if (s.rate.isNotEmpty()) Text(s.rate, color = Color.White.copy(alpha = 0.6f), fontSize = (10 * k).sp, maxLines = 1)
+        }
     }
 }
 

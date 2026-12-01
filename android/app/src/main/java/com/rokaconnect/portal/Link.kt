@@ -45,7 +45,8 @@ object TransferLog {
         when {
             finished -> IslandBus.update(IslandState(t.title, 1f, t.incoming, done = true))
             failed -> IslandBus.update(IslandState())
-            else -> IslandBus.update(IslandState(t.title, t.progress, t.incoming, active = true))
+            else -> IslandBus.update(IslandState(t.title, t.progress, t.incoming, active = true,
+            rate = t.status.substringBefore(" · ", "").takeIf { it.endsWith("MB/s") } ?: ""))   // "12.4 MB/s · Sending…"
         }
     }
 

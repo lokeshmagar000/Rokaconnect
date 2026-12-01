@@ -213,8 +213,8 @@ private fun Compact(primary: Live?, g: IslandGeo) {
         Spacer(Modifier.width(g.holeW))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             when (primary) {
-                is Live.Transfer -> Text(if (primary.s.done) (if (primary.s.incoming) "Saved" else "Sent") else "${(primary.s.progress * 100).toInt()}%",
-                    color = if (primary.s.done) Color(0xFF7CF29C) else Color(0xFF66DCFF), fontSize = (12 * g.k).sp, fontWeight = FontWeight.Bold)
+                is Live.Transfer -> Text(if (primary.s.done) (if (primary.s.incoming) "Saved" else "Sent") else primary.s.rate.replace(Regex("\\.\\d"), "").ifEmpty { "${(primary.s.progress * 100).toInt()}%" },   // "41 MB/s" fits the pill
+                    color = if (primary.s.done) Color(0xFF7CF29C) else Color(0xFF66DCFF), fontSize = (12 * g.k).sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }

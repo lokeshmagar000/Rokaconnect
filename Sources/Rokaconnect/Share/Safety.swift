@@ -25,8 +25,13 @@ enum Safety {
         return types.contains { marks.contains($0) }
     }
 
-    /// Biggest total a Quick Share sender may deliver in one go (also caps a single file).
-    static let maxQuickShareBytes: Int64 = 20 * 1024 * 1024 * 1024     // 20 GB
+    /// Bytes that can still be written at `url`'s disk, keeping 1 GB spare for macOS (0 if unknown).
+    /// Big transfers (50 GB and more) are allowed as long as they fit.
+    static func freeSpace(at url: URL) -> Int64 {
+        let v = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        guard let free = v?.volumeAvailableCapacityForImportantUsage else { return 0 }
+        return max(0, free - 1024 * 1024 * 1024)
+    }
     /// Biggest text a Quick Share sender may deliver.
     static let maxQuickShareText = 1_000_000
 }

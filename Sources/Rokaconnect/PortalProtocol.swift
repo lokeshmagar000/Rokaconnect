@@ -126,7 +126,10 @@ extension NWConnection {
                 }
                 var sent: Int64 = 0
                 do {
-                    while let d = try fh.read(upToCount: Portal.chunk), !d.isEmpty {
+                    // each piece in its own autorelease pool: without it every piece read from the file stayed in
+                    // memory until the whole file was sent — 3 GB used ~1.9 GB of RAM, and a 50 GB file crashed the app
+                    while try autoreleasepool(invoking: { () throws -> Bool in
+                        guard let d = try fh.read(upToCount: Portal.chunk), !d.isEmpty else { return false }
                         let sealed = try AES.GCM.seal(d, using: key).combined!
                         var len = UInt32(sealed.count).bigEndian
                         var out = Data(bytes: &len, count: 4); out.append(sealed)
@@ -138,7 +141,8 @@ extension NWConnection {
                             wake.signal()
                         })
                         sent += Int64(d.count); progress(sent)
-                    }
+                        return true
+                    }) {}
                     waitUntil(atMost: 0)                                  // everything has gone out
                     if let e = failed() { throw e }
                     c.resume()

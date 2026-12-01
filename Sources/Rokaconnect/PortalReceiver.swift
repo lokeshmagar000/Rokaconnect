@@ -95,14 +95,18 @@ final class PortalReceiver: ObservableObject {
                 var hid: UUID?
                 if hdr.kind == "file" {
                     try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+                    // a file bigger than the free space would only fail at the very end: say no straight away
+                    guard hdr.size >= 0, hdr.size <= Safety.freeSpace(at: Self.folder) else {
+                        try? await conn.sendFrame(Data("NOSPACE".utf8), key); throw PortalError.rejected
+                    }
                     dest = Self.unique(hdr.name); FileManager.default.createFile(atPath: dest!.path, contents: nil)
                     writer = FrameWriter(try FileHandle(forWritingTo: dest!), key: key)
                     // show it on the island while it arrives (↓ and a percentage)
                     let channel: TransferHub.Channel = hdr.platform == "android" ? .android : .iphone
                     let name = dest!.lastPathComponent, peer = hdr.from.isEmpty ? channel.rawValue : hdr.from
-                    hid = await MainActor.run { TransferHub.shared.begin(.incoming, channel, peer: peer, title: name, file: dest) }
+                    hid = await MainActor.run { TransferHub.shared.begin(.incoming, channel, peer: peer, title: name, file: dest, size: hdr.size) }
                 } else { guard hdr.size <= 5_000_000 else { throw PortalError.badFrame } }
-                var got: Int64 = 0, shown = 0.0
+                var got: Int64 = 0, shown = 0.0, shownAt = Date.distantPast
                 do {
                     while got < hdr.size {
                         let body = try await conn.recvSealed()
@@ -111,7 +115,10 @@ final class PortalReceiver: ObservableObject {
                         if got > hdr.size { throw PortalError.badFrame }
                         if let writer { try writer.add(body) } else { text.append(try Portal.open(body, key)) }
                         let p = Double(got) / Double(max(hdr.size, 1))
-                        if let hid, p - shown >= 0.01 || got == hdr.size { shown = p; await MainActor.run { TransferHub.shared.progress(hid, p) } }
+                        // every 1 % or every half second (a 50 GB file moves 1 % only every ~15 s), so the speed stays live
+                        if let hid, p - shown >= 0.01 || got == hdr.size || Date().timeIntervalSince(shownAt) > 0.5 {
+                            shown = p; shownAt = Date(); await MainActor.run { TransferHub.shared.progress(hid, p) }
+                        }
                     }
                     try writer?.finish()
                     if let dest { Safety.quarantine(dest, from: hdr.from.isEmpty ? "phone" : hdr.from) }   // Gatekeeper-checked like a download
@@ -166,14 +173,14 @@ final class PortalReceiver: ObservableObject {
         try await conn.sendFrame(try JSONSerialization.data(withJSONObject: ["name": file.lastPathComponent, "size": size]), key)
         let channel: TransferHub.Channel = hdr.platform == "android" ? .android : .iphone
         let peer = hdr.from.isEmpty ? channel.rawValue : hdr.from
-        let hid = await MainActor.run { TransferHub.shared.begin(.outgoing, channel, peer: peer, title: file.lastPathComponent, file: file) }
+        let hid = await MainActor.run { TransferHub.shared.begin(.outgoing, channel, peer: peer, title: file.lastPathComponent, file: file, size: size) }
         let started = Date()
         do {
-            var shown = 0.0
+            var shown = 0.0, shownAt = Date.distantPast
             try await conn.streamFile(fh, key: key) { sent in
                 watch.touch()
                 let p = size > 0 ? Double(sent) / Double(size) : 1
-                if p - shown >= 0.01 || p >= 1 { shown = p; DispatchQueue.main.async { TransferHub.shared.progress(hid, p) } }
+                if p - shown >= 0.01 || p >= 1 || Date().timeIntervalSince(shownAt) > 0.5 { shown = p; shownAt = Date(); DispatchQueue.main.async { TransferHub.shared.progress(hid, p) } }
             }
             _ = try? await conn.recvFrame(key)   // phone's "OK"
             let secs = Date().timeIntervalSince(started), mb = Double(size) / 1_048_576
@@ -513,18 +520,23 @@ final class PortalLanding {
         }
     }
 
+    /// A small picture for the fly / portal animation. Decides by file type FIRST and never loads a big file:
+    /// it used to open every file as an image, so a 50 GB video was read whole into memory on the main thread —
+    /// the Mac hung on the spinning cursor and then crashed. Runs off the main thread; `done` may come on any thread.
     private func thumbnail(_ file: URL?, _ done: @escaping (NSImage) -> Void) {
         guard let file else { done(NSImage(systemSymbolName: "doc.on.clipboard.fill", accessibilityDescription: nil) ?? NSImage()); return }
-        if let img = NSImage(contentsOf: file), img.isValid, ["jpg","jpeg","png","heic","gif","tiff","webp"].contains(file.pathExtension.lowercased()) { done(img); return }
-        if ["mov","mp4","m4v"].contains(file.pathExtension.lowercased()) {
-            DispatchQueue.global().async {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ext = file.pathExtension.lowercased()
+            let size = TransferHub.size(file)
+            if ["jpg", "jpeg", "png", "heic", "gif", "tiff", "webp"].contains(ext), size < 100 * 1024 * 1024,   // pictures up to 100 MB
+               let img = NSImage(contentsOf: file), img.isValid { done(img); return }
+            if ["mov", "mp4", "m4v"].contains(ext) {                       // a video's first frame (reads only what it needs)
                 let g = AVAssetImageGenerator(asset: AVURLAsset(url: file)); g.appliesPreferredTrackTransform = true
-                if let cg = try? g.copyCGImage(at: .zero, actualTime: nil) { done(NSImage(cgImage: cg, size: .zero)) }
-                else { done(NSWorkspace.shared.icon(forFile: file.path)) }
+                g.maximumSize = CGSize(width: 400, height: 400)
+                if let cg = try? g.copyCGImage(at: .zero, actualTime: nil) { done(NSImage(cgImage: cg, size: .zero)); return }
             }
-            return
+            done(NSWorkspace.shared.icon(forFile: file.path))
         }
-        done(NSWorkspace.shared.icon(forFile: file.path))
     }
 }
 

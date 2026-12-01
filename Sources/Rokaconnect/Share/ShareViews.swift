@@ -171,7 +171,9 @@ struct FileThumb: View {
             else { Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit().padding(4).background(Color.white.opacity(0.08)) }
         }
         .task(id: url) {
-            guard ["jpg", "jpeg", "png", "heic", "gif", "tiff", "webp"].contains(url.pathExtension.lowercased()) else { return }
+            // pictures only, and never a huge file (it would be read whole into memory)
+            guard ["jpg", "jpeg", "png", "heic", "gif", "tiff", "webp"].contains(url.pathExtension.lowercased()),
+                  TransferHub.size(url) < 100 * 1024 * 1024 else { return }
             let u = url
             image = await Task.detached { NSImage(contentsOf: u) }.value
         }
@@ -299,7 +301,7 @@ struct TransferHistory: View {
     func stateText(_ t: TransferHub.Transfer) -> String {
         switch t.state {
         case .waiting: "Waiting"
-        case .active: "\(Int(t.progress * 100))%"
+        case .active: "\(Int(t.progress * 100))%" + (t.rateText.isEmpty ? "" : " · \(t.rateText)")
         case .done: t.date.formatted(date: .omitted, time: .shortened)
         case .failed(let m): m
         case .declined: "Declined"

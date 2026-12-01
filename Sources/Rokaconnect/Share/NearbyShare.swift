@@ -315,7 +315,12 @@ actor NearbySession {
         let direct = NearbyShare.autoAccept || (UserDefaults.standard.object(forKey: "autoAcceptShares") as? Bool ?? false)
         // refuse oversized offers outright
         let offered = fileMeta.reduce(Int64(0)) { $0 + ($1.int(4) ?? 0) }
-        if offered < 0 || offered > Safety.maxQuickShareBytes {
+        // any size that fits on the Mac (it used to stop at 20 GB, so a 50 GB share was refused without a word)
+        if offered < 0 || offered > Safety.freeSpace(at: PortalReceiver.folder) {
+            DispatchQueue.main.async {
+                let id = TransferHub.shared.begin(.incoming, .android, peer: peer, title: title)
+                TransferHub.shared.finish(id, error: "Not enough free space on this Mac")
+            }
             try await sendSharing(NearbyFrames.response(accept: false))
             throw NearbyShareError.protocolError("offer too large")
         }
@@ -324,7 +329,7 @@ actor NearbySession {
         }
         try await sendSharing(NearbyFrames.response(accept: accept))
         guard accept else { throw NearbyShareError.declined }
-        onMain { $0.progress(hid, 0) }
+        onMain { $0.setTotal(hid, offered); $0.progress(hid, 0) }
         for f in fileMeta {
             guard let pid = f.int(3) else { continue }
             let url = TransferHub.uniqueDestination(f.string(1) ?? "file")
@@ -388,6 +393,7 @@ actor NearbySession {
 
     private func streamFiles() async throws {
         let total = max(1, outgoing.reduce(0) { $0 + $1.size })
+        if let hid = hubID { onMain { $0.setTotal(hid, total) } }      // for the live MB/s
         var sent: Int64 = 0
         let chunkSize = 512 * 1024
         for f in outgoing {
@@ -395,7 +401,8 @@ actor NearbySession {
             defer { try? h.close() }
             var offset: Int64 = 0
             while true {
-                let body = try h.read(upToCount: chunkSize) ?? Data()
+                // read in an autorelease pool, so pieces don't pile up in memory on a big file
+                let body = try autoreleasepool { try h.read(upToCount: chunkSize) ?? Data() }
                 if body.isEmpty { break }
                 try await sendSecure(NearbyFrames.payload(id: f.id, type: 2, total: f.size, offset: offset, body: body, last: false))
                 offset += Int64(body.count); sent += Int64(body.count)
