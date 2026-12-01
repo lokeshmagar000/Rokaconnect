@@ -34,6 +34,11 @@ final class Settings: ObservableObject {
     @Published var lockSound: Bool { didSet { Self.d.set(lockSound, forKey: "lockSound") } }
     @Published var unlockSound: Bool { didSet { Self.d.set(unlockSound, forKey: "unlockSound") } }
     @Published var soundVolume: Double { didSet { Self.d.set(soundVolume, forKey: "soundVolume") } }
+    /// Lock / unlock popup style: "faceid", "bounce" or "glow" (Settings → Lock Screen).
+    @Published var lockStyle: String { didSet { Self.d.set(lockStyle, forKey: "lockStyle") } }
+    /// Which Mac sound plays when the Mac locks / unlocks (a name from /System/Library/Sounds).
+    @Published var lockSoundName: String { didSet { Self.d.set(lockSoundName, forKey: "lockSoundName") } }
+    @Published var unlockSoundName: String { didSet { Self.d.set(unlockSoundName, forKey: "unlockSoundName") } }
     @Published var outputChange: Bool { didSet { Self.d.set(outputChange, forKey: "outputChange") } }
     @Published var overlayDuration: Double { didSet { Self.d.set(overlayDuration, forKey: "overlayDuration") } }
     @Published var portalEffects: Bool { didSet { Self.d.set(portalEffects, forKey: "portalEffects") } }
@@ -56,6 +61,9 @@ final class Settings: ObservableObject {
         liveWaveform = b("liveWaveform", true); expandOnHover = b("expandOnHover", true); backgroundBlur = b("backgroundBlur", true)
         lockSound = b("lockSound", true); unlockSound = b("unlockSound", true)
         soundVolume = d.object(forKey: "soundVolume") as? Double ?? 1
+        lockStyle = d.string(forKey: "lockStyle") ?? "faceid"
+        lockSoundName = d.string(forKey: "lockSoundName") ?? "Pop"          // the sounds Rokaconnect always used
+        unlockSoundName = d.string(forKey: "unlockSoundName") ?? "Tink"
         outputChange = b("outputChange", true)
         overlayDuration = d.object(forKey: "overlayDuration") as? Double ?? 4
         portalEffects = b("portalEffects", true); portalStyle = d.string(forKey: "portalStyle2") ?? "portal"   // new key: everyone starts on the portal
@@ -302,13 +310,7 @@ struct GeneralPage: View {
             ToggleRow(title: "Live Waveform", on: $s.liveWaveform)
         }
         Caption("With Expand on Hover off, click the notch to open the island.")
-        SectionLabel("Sounds")
-        Card {
-            ToggleRow(title: "Lock Sound", on: $s.lockSound)
-            ToggleRow(title: "Unlock Sound", on: $s.unlockSound)
-            SliderRow(title: "Volume", value: $s.soundVolume, range: 0...1, step: 0.05,
-                      valueText: "\(Int(s.soundVolume * 100))%", lo: "Quiet", hi: "Loud")
-        }
+        Caption("Lock and unlock sounds are in Lock Screen.")
         SectionLabel("Display")
         Card { ToggleRow(title: "Rounded screen corners", on: $s.corners) }
         Card {
@@ -424,18 +426,97 @@ struct WeatherPage: View {
     }
 }
 
-/// Settings → Lock Screen: just the unlock animation (macOS 27 blocks drawing on the lock screen itself).
+/// Settings → Lock Screen: the lock / unlock popup (3 styles to pick, each with a preview) and its sounds.
+/// macOS doesn't let apps draw on the lock screen itself, and only Touch ID, Apple Watch or your password can
+/// unlock the Mac — the popup plays right after you unlock, and before Rokaconnect locks the Mac.
 struct LockPage: View {
     @ObservedObject var s = Settings.shared
+    var lockScreen: LockScreenController? { (NSApp.delegate as? AppDelegate)?.lockScreen }
     var body: some View {
-        Card {
-            ToggleRow(title: "Unlock animation", on: $s.lockScreen)
-            HStack {
-                Spacer()
-                GlassPill(title: "Play it now", icon: "lock.open.fill") { (NSApp.delegate as? AppDelegate)?.lockScreen.preview() }
+        Card { ToggleRow(title: "Lock & unlock popup", on: $s.lockScreen) }
+        SectionLabel("Style")
+        HStack(spacing: 10) {
+            ForEach(LockStyle.allCases) { st in
+                LockStyleCard(style: st, picked: s.lockStyle == st.rawValue,
+                              pick: { s.lockStyle = st.rawValue },
+                              preview: { kind in s.lockStyle = st.rawValue; lockScreen?.preview(kind) })
             }
         }
-        Caption("When you unlock your Mac, a lock in the notch springs open — like iPhone. macOS doesn't let apps draw on the lock screen itself, so nothing appears there.")
+        Caption("Tap the open lock (unlock) or the closed lock (lock) under a style to see it in the notch. Your Mac still unlocks with Touch ID, your Apple Watch or your password — Apple's own, secure ways. The lock popup plays when you lock from Rokaconnect (the island or your phone).")
+        SectionLabel("Sounds")
+        Card {
+            ToggleRow(title: "Lock Sound", on: $s.lockSound)
+            if s.lockSound { SoundPickerRow(title: "Sound", name: $s.lockSoundName) }
+            ToggleRow(title: "Unlock Sound", on: $s.unlockSound)
+            if s.unlockSound { SoundPickerRow(title: "Sound", name: $s.unlockSoundName) }
+            SliderRow(title: "Volume", value: $s.soundVolume, range: 0...1, step: 0.05,
+                      valueText: "\(Int(s.soundVolume * 100))%", lo: "Quiet", hi: "Loud")
+        }
+    }
+}
+
+/// One of the three popup styles: a small live icon, its name, and Unlock / Lock preview buttons.
+struct LockStyleCard: View {
+    let style: LockStyle
+    let picked: Bool
+    let pick: () -> Void
+    let preview: (LockScreenController.Kind) -> Void
+    @State private var hover = false
+    var body: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                Circle().fill(picked ? AnyShapeStyle(Brand.cream) : AnyShapeStyle(Brand.raised))
+                Image(systemName: style.icon).font(.system(size: 20, weight: .semibold)).foregroundStyle(Brand.coral)
+                    .symbolEffect(.bounce, value: picked)
+            }
+            .frame(width: 46, height: 46)
+            Text(style.title).font(.system(size: 12, weight: .semibold))
+            // two small preview pills
+            HStack(spacing: 6) {
+                PreviewPill(icon: "lock.open.fill", help: "Preview unlock") { preview(.unlock) }
+                PreviewPill(icon: "lock.fill", help: "Preview lock") { preview(.lock) }
+            }
+        }
+        .padding(.vertical, 12).frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Brand.raised.opacity(picked ? 1 : 0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(picked ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Brand.ink.opacity(hover ? 0.15 : 0.05)), lineWidth: picked ? 2 : 1))
+        .contentShape(RoundedRectangle(cornerRadius: 18))
+        .onTapGesture(perform: pick)
+        .onHover { hover = $0 }
+        .accessibilityElement(children: .combine).accessibilityLabel("\(style.title) style\(picked ? ", selected" : "")")
+    }
+}
+
+/// A tiny round preview button under a style.
+struct PreviewPill: View {
+    let icon: String, help: String
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Brand.coral)
+                .frame(width: 34, height: 24)
+                .background(Capsule().fill(Brand.ink.opacity(hover ? 0.14 : 0.07)))
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+        .onHover { hover = $0 }
+    }
+}
+
+/// Pick a Mac sound from a menu, with a button to hear it.
+struct SoundPickerRow: View {
+    let title: String
+    @Binding var name: String
+    var body: some View {
+        HStack {
+            Text(title).font(.system(size: 12.5)).foregroundStyle(Brand.ink.opacity(0.6)).padding(.leading, 14)
+            Spacer()
+            Picker("", selection: $name) { ForEach(LockSounds.available, id: \.self) { Text($0).tag($0) } }
+                .labelsHidden().frame(width: 130)
+                .onChange(of: name) { _, n in LockSounds.play(n) }
+            Button { LockSounds.play(name) } label: { Image(systemName: "speaker.wave.2.fill") }
+                .buttonStyle(.plain).foregroundStyle(Brand.coral).help("Play \(name)")
+        }
     }
 }
 

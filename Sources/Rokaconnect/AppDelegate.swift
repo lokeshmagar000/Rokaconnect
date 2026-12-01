@@ -109,7 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if UserDefaults.standard.string(forKey: "debugSettings") != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showSettings() } }
         if UserDefaults.standard.bool(forKey: "debugSetup") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.startSetup() } }
         if !UserDefaults.standard.bool(forKey: "onboarded") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.showWelcome() } }
-        if UserDefaults.standard.bool(forKey: "debugLock") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.lockScreen.preview() } }
+        if UserDefaults.standard.bool(forKey: "debugLock") {     // test aid: show the lock popup at launch ("debugLockKind lock" for the lock one)
+            let kind: LockScreenController.Kind = UserDefaults.standard.string(forKey: "debugLockKind") == "lock" ? .lock : .unlock
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.lockScreen.preview(kind) }
+        }
     }
 
     // MARK: hover tracking (global mouse monitor, so the panel never blocks the menu bar)
@@ -147,26 +150,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var screenLocked = false
     /// Was the island showing before the lock (the menu's "Hide" stays respected)?
     private var shownBeforeLock = true
-    /// Lock / unlock sounds loaded once at launch and kept ready, so playing them at lock time
-    /// needs no file loading or audio setup (that work used to land right on the lock animation).
-    private lazy var lockSounds: [String: AVAudioPlayer] = {
-        var d: [String: AVAudioPlayer] = [:]
-        for n in ["Pop", "Tink"] {
-            if let p = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: "/System/Library/Sounds/\(n).aiff")) { p.prepareToPlay(); d[n] = p }
-        }
-        return d
-    }()
-
-    private func playReady(_ name: String) {
-        guard let p = lockSounds[name] else { Self.play(name); return }
-        p.volume = Float(Settings.shared.soundVolume); p.currentTime = 0; p.play()
-    }
-
     /// Locked: the lock screen already covers everything, so hiding our windows now can't be seen —
     /// and it leaves macOS nothing of ours to redraw while it animates the lock screen.
     private func didLock() {
         screenLocked = true
-        if Settings.shared.lockSound { playReady("Pop") }
+        if Settings.shared.lockSound { LockSounds.play(Settings.shared.lockSoundName) }     // picked in Settings → Lock Screen
         shownBeforeLock = panel.isVisible
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) { island.expanded = false }
@@ -178,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Unlocked: put everything back once, then the unlock animation (if on) plays over it.
     private func didUnlock() {
         screenLocked = false
-        if Settings.shared.unlockSound { playReady("Tink") }
+        if Settings.shared.unlockSound { LockSounds.play(Settings.shared.unlockSoundName) }
         reposition()                                  // also brings the corners back
         if shownBeforeLock { panel.orderFrontRegardless() }
     }

@@ -164,12 +164,12 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, icon: ImageVector
     }
 }
 
-/** A quieter button on a raised surface. */
+/** A quieter button on a raised surface. `sidePad`: space inside it left and right (smaller when three share one row). */
 @Composable
-fun SecondaryButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+fun SecondaryButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, danger: Boolean = false, enabled: Boolean = true, sidePad: Dp = 18.dp, onClick: () -> Unit) {
     Row(
         modifier.heightIn(min = DS.touch).clip(CircleShape).background(Palette.raised)
-            .pressable(enabled, onClick = onClick).padding(horizontal = 18.dp),
+            .pressable(enabled, onClick = onClick).padding(horizontal = sidePad),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         val c = when { !enabled -> Palette.faint; danger -> Palette.pink; else -> Palette.ink }

@@ -124,7 +124,7 @@ class Speedometer(private val report: (String) -> Unit) {
         if (now - last < 500_000_000L) return
         last = now
         val secs = (now - start) / 1e9
-        if (secs > 0.3) report(String.format("%.1f MB/s", bytes / 1048576.0 / secs))
+        if (secs > 0.3) report(String.format(java.util.Locale.US, "%.1f MB/s", bytes / 1048576.0 / secs))
     }
 }
 

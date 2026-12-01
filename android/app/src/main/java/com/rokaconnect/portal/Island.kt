@@ -184,7 +184,7 @@ class IslandHost(private val ctx: Context, private val type: Int) {
         val m = dp(8f)
         val expW = minOf(dp(340f) * k, sw - dp(16f))
         val winW = minOf(sw.toFloat(), expW + 2 * m)
-        val maxH = textTop + dp(330f) * k          // room for the tallest open card (Devices page with earbuds)
+        val maxH = textTop + dp(390f) * k          // room for the tallest open card (transfer strip + tabs + Devices page with earbuds)
         winX = (cx - winW / 2).coerceIn(0f, sw - winW).toInt()
         winY = maxOf(0f, top - m).toInt()
         val pillTop = top - winY                      // where the pill starts inside the window (no extra push)

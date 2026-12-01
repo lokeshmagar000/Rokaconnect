@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import CoreServices
+import Network
 
 /// Small security helpers shared by everything that receives data from other devices.
 enum Safety {
@@ -28,6 +29,28 @@ enum Safety {
     static let maxQuickShareBytes: Int64 = 20 * 1024 * 1024 * 1024     // 20 GB
     /// Biggest text a Quick Share sender may deliver.
     static let maxQuickShareText = 1_000_000
+}
+
+/// Closes a connection that has been quiet for `limit` seconds (nothing received or sent).
+/// Call `touch()` whenever data moves and `stop()` when the connection is finished.
+final class Watchdog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = Date()
+    private let timer: DispatchSourceTimer
+
+    init(_ conn: NWConnection, limit: TimeInterval) {
+        timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + 5, repeating: 5)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let quiet = self.lock.withLock { Date().timeIntervalSince(self.last) }
+            if quiet > limit { conn.cancel(); self.timer.cancel() }      // waiting reads/writes then fail and end
+        }
+        timer.resume()
+    }
+
+    func touch() { lock.withLock { last = Date() } }
+    func stop() { timer.cancel() }
 }
 
 /// Remembers recently seen Portal message nonces so a captured message can't be sent again (replay).

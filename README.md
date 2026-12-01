@@ -22,7 +22,7 @@
 ### Mac app (menu bar + notch island)
 - **Dynamic Island in the notch.** Hover or click to open; it bounces when something happens.
 - **Now Playing.** Artwork, scrolling title, synced lyrics, seek bar and controls for whatever is playing on the Mac.
-- **Send by drag and drop.** Drag files onto the notch, then tap your phone.
+- **Send by drag and drop.** Drag files onto the notch, then tap your phone. A sleeping phone still shows up; the files go as soon as it wakes.
 - **Portal arrival.** Files from your phone come out of a portal under the notch.
 - **USB cable mode.** Plug in your Android phone and transfers go through the cable automatically.
   It is about 2× faster than Wi-Fi even on a USB 2.0 cable, and faster still on a USB 3 cable.
@@ -31,7 +31,10 @@
 - **Devices widget.** Battery rings for the Mac, your phone and your earbuds, Galaxy Buds noise control
   (Off · Noise cancelling · Ambient), and Lock Mac, Ring phone, Send files and Keep awake.
 - **Music player.** Artwork across the island, seek bar, shuffle, repeat and where the sound is playing.
-- **Extras.** Per-app equalizer, battery and AirPods alerts, weather, an unlock animation, Touch ID lock for Settings.
+- **Lock & unlock popup.** A Face ID-style popup drops from the notch when you unlock, and before Rokaconnect locks the Mac.
+  Three styles (Face ID, Lock bounce, Glow ring) and your pick of lock and unlock sounds. The Mac itself still unlocks
+  with Touch ID, Apple Watch or your password — a MacBook has no Face ID camera, and no app can unlock the Mac.
+- **Extras.** Per-app equalizer, battery and AirPods alerts, weather, Touch ID lock for Settings.
 
 ### Android app
 - **Send photos and files** to the Mac in one tap, or with Share → Rokaconnect from any app.
@@ -40,6 +43,7 @@
   It finds the camera position by itself, with optional fine-tuning.
 - **Clipboard sync** both ways, and a live speed readout while transferring.
 - **Same island design as the Mac:** Music and Devices pages, Galaxy Buds noise control, and Lock Mac / Keep Mac awake.
+  (If Samsung's Galaxy Wearable app is holding the earbuds, the island shows their battery and a shortcut to its noise control.)
 - **Uses the USB cable by itself** when the phone is plugged into the Mac (USB debugging on).
 
 <p align="center">

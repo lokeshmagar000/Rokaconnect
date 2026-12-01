@@ -90,7 +90,7 @@ struct DropZone: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: targeted)
     }
     var subtitle: String {
-        let names = hub.onlinePhones.map(\.name) + hub.androidPeers.map(\.name)
+        let names = hub.sendTargets.map(\.name) + hub.androidPeers.map(\.name)
         if names.isEmpty { return "Then pick where it goes" }
         return names.count == 1 ? "Then tap \(names[0])" : "Then pick one of \(names.count) phones"
     }
@@ -117,17 +117,22 @@ struct SendCard: View {
                 .buttonStyle(.plain).help("Cancel")
             }
             HStack(alignment: .top, spacing: 4) {
-                ForEach(hub.onlinePhones.prefix(3)) { p in
-                    DeviceChip(icon: p.platform == "android" ? "candybarphone" : "iphone", name: p.name, sub: "Rokaconnect", primary: true) {
+                // phones with the app: online ones first; a sleeping phone gets the files when it next checks in
+                let phones = Array(hub.sendTargets.prefix(3))
+                ForEach(phones) { p in
+                    DeviceChip(icon: p.platform == "android" ? "candybarphone" : "iphone", name: p.name,
+                               sub: p.online ? "Rokaconnect" : "Sends when online", primary: p.online) {
                         hub.sendToPhone(hub.staged, p); hub.staged = []
                     }
                 }
-                ForEach(hub.androidPeers.prefix(max(0, 3 - hub.onlinePhones.count))) { p in
+                // Quick Share phones fill the rest (skipping one that is already shown as a Rokaconnect phone)
+                let quick = hub.androidPeers.filter { q in !phones.contains { $0.name == q.name } }
+                ForEach(quick.prefix(max(0, 3 - phones.count))) { p in
                     DeviceChip(icon: "candybarphone", name: p.name, sub: "Quick Share", primary: false) {
                         NearbyShare.shared.send(hub.staged, to: p); hub.staged = []
                     }
                 }
-                if hub.onlinePhones.isEmpty && hub.androidPeers.isEmpty {
+                if phones.isEmpty && quick.isEmpty {
                     Text("Open Rokaconnect on your phone (same Wi-Fi) and it shows up here.")
                         .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10)

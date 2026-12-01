@@ -35,7 +35,13 @@ final class PortalReceiver: ObservableObject {
                 DispatchQueue.main.async {
                     switch s {
                     case .ready: self?.status = "Ready — waiting for your phone"
-                    case .failed(let e): self?.status = "Portal unavailable: \(e.localizedDescription)"
+                    case .failed(let e):
+                        // e.g. after sleep or a network change: start listening again by itself in a few seconds
+                        self?.status = "Portal unavailable: \(e.localizedDescription) — retrying"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak l] in
+                            guard let self, let l, self.listener === l else { return }
+                            self.start()
+                        }
                     default: break
                     }
                 }
@@ -56,26 +62,28 @@ final class PortalReceiver: ObservableObject {
 
     private func handle(_ conn: NWConnection) {
         let key = self.key
-        Self.gate.lock()
-        guard Self.open < 32 else { Self.gate.unlock(); conn.cancel(); return }
-        Self.open += 1
-        Self.gate.unlock()
+        let room: Bool = Self.gate.withLock { guard Self.open < 32 else { return false }; Self.open += 1; return true }
+        guard room else { conn.cancel(); return }
+        // a connection that goes quiet for 20 s (phone left Wi-Fi or fell asleep mid-request) is closed, so it can't
+        // hold one of the 32 places forever — before, enough of them locked every phone out until the app restarted
+        let watch = Watchdog(conn, limit: 20)
         Task.detached {
-            defer { conn.cancel(); Self.gate.lock(); Self.open -= 1; Self.gate.unlock() }
+            defer { watch.stop(); conn.cancel(); Self.gate.withLock { Self.open -= 1 } }
             do {
                 try await conn.startAndWait()
                 // the first frame: must decrypt with our key, be fresh (120 s) and never seen before (no replays)
                 let first = try await conn.recvSealed()
+                watch.touch()
                 let hdr = try JSONDecoder().decode(PortalHeader.self, from: try Portal.open(first, key))
                 guard abs(Date().timeIntervalSince1970 - hdr.ts) < 120 else { throw PortalError.expired }
                 guard ReplayGuard.shared.firstUse(first.prefix(12)) else { throw PortalError.rejected }
-                if hdr.kind == "list" || hdr.kind == "get" { try await Self.serveOutbox(hdr, conn, key); return }
+                if hdr.kind == "list" || hdr.kind == "get" { try await Self.serveOutbox(hdr, conn, key, watch); return }
                 if hdr.kind == "clipget" { try await Self.serveClipboard(hdr, conn, key); return }
                 // a command from the phone island's Devices page ("lock", "awake-on", "awake-off")
                 if hdr.kind == "cmd" {
                     let ok: Bool = await MainActor.run {
                         switch hdr.name {
-                        case "lock": return MacActions.lock()
+                        case "lock": return (NSApp.delegate as? AppDelegate)?.lockScreen.lockWithAnimation() ?? MacActions.lock()   // lock popup first
                         case "awake-on": KeepAwake.shared.set(true); return true
                         case "awake-off": KeepAwake.shared.set(false); return true
                         default: return false
@@ -98,6 +106,7 @@ final class PortalReceiver: ObservableObject {
                 do {
                     while got < hdr.size {
                         let body = try await conn.recvSealed()
+                        watch.touch()
                         got += Int64(body.count - 28)
                         if got > hdr.size { throw PortalError.badFrame }
                         if let writer { try writer.add(body) } else { text.append(try Portal.open(body, key)) }
@@ -120,7 +129,7 @@ final class PortalReceiver: ObservableObject {
 
     /// Phone asks what the Mac offers ("list") or downloads one item ("get", name = index).
     /// Reply for get: JSON {name,size} frame, then the file in chunks.
-    private static func serveOutbox(_ hdr: PortalHeader, _ conn: NWConnection, _ key: SymmetricKey) async throws {
+    private static func serveOutbox(_ hdr: PortalHeader, _ conn: NWConnection, _ key: SymmetricKey, _ watch: Watchdog) async throws {
         let phone = hdr.from.isEmpty ? "Phone" : hdr.from
         let offered: [(id: Int, url: URL, to: String?)] = await MainActor.run {
             let hub = TransferHub.shared
@@ -160,6 +169,7 @@ final class PortalReceiver: ObservableObject {
         do {
             var shown = 0.0
             try await conn.streamFile(fh, key: key) { sent in
+                watch.touch()
                 let p = size > 0 ? Double(sent) / Double(size) : 1
                 if p - shown >= 0.01 || p >= 1 { shown = p; DispatchQueue.main.async { TransferHub.shared.progress(hid, p) } }
             }

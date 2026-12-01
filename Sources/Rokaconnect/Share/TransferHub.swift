@@ -37,6 +37,8 @@ final class TransferHub: ObservableObject {
     struct AppPeer: Identifiable, Hashable {
         var id: String { name }; let name: String; let platform: String; var lastSeen: Date
         var battery: Int? = nil; var charging = false          // reported by the phone on each check-in
+        /// Checked in within the last 20 s (it checks in every few seconds while awake).
+        var online: Bool { Date().timeIntervalSince(lastSeen) < 20 }
     }
 
     @Published private(set) var transfers: [Transfer] = [] {
@@ -61,7 +63,25 @@ final class TransferHub: ObservableObject {
     private var nextOutboxID = Int(Date().timeIntervalSince1970) % 1_000_000 * 1000
     @Published var appPeers: [AppPeer] = []
     /// Phones that checked in recently — shown as send targets.
-    var onlinePhones: [AppPeer] { appPeers.filter { Date().timeIntervalSince($0.lastSeen) < 20 } }
+    var onlinePhones: [AppPeer] { appPeers.filter { $0.online } }
+    /// Every phone with the app this Mac knows (online ones first) — the island's send targets after a drop.
+    /// A phone that is asleep still shows: files sent to it wait and go as soon as it checks in again.
+    var sendTargets: [AppPeer] { appPeers.filter(\.online) + appPeers.filter { !$0.online } }
+
+    /// Phones that checked in before are remembered (name + platform only), so they show up even right after
+    /// the Mac app starts or while the phone sleeps. Stored locally in this Mac's preferences.
+    private static let knownKey = "knownPhones"
+    private func rememberPhones() {
+        let list = appPeers.prefix(5).map { ["name": $0.name, "platform": $0.platform] }
+        UserDefaults.standard.set(Array(list), forKey: Self.knownKey)
+    }
+    private func loadKnownPhones() {
+        let list = UserDefaults.standard.array(forKey: Self.knownKey) as? [[String: String]] ?? []
+        appPeers = list.compactMap { d in
+            guard let n = d["name"], !n.isEmpty else { return nil }
+            return AppPeer(name: n, platform: d["platform"] ?? "android", lastSeen: .distantPast)
+        }
+    }
 
     // ── automatic clipboard sync ─────────────────────────────────────────────
     private var clipWatch: Timer?
@@ -103,7 +123,10 @@ final class TransferHub: ObservableObject {
         if let i = appPeers.firstIndex(where: { $0.name == name }) {
             appPeers[i].lastSeen = Date()
             if let battery { appPeers[i].battery = battery; appPeers[i].charging = charging ?? false }
-        } else { appPeers.append(AppPeer(name: name, platform: platform, lastSeen: Date(), battery: battery, charging: charging ?? false)) }
+        } else {
+            appPeers.insert(AppPeer(name: name, platform: platform, lastSeen: Date(), battery: battery, charging: charging ?? false), at: 0)
+            rememberPhones()
+        }
     }
 
     /// Island → Devices → "Ring phone": the phone rings loudly on its next check-in (a few seconds; instantly-ish by cable).
@@ -125,10 +148,10 @@ final class TransferHub: ObservableObject {
 
     private var ticker: Timer?
     init() {
-        // phones drop off the list when they stop checking in
+        loadKnownPhones()
+        // refresh "online" / "asleep" every few seconds (phones stay in the list; see rememberPhones)
         ticker = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self, !self.appPeers.isEmpty else { return }
-            self.appPeers.removeAll { Date().timeIntervalSince($0.lastSeen) > 600 }
             self.objectWillChange.send()
         }
     }

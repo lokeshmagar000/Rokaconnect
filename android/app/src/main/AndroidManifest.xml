@@ -24,6 +24,7 @@
         android:theme="@style/Theme.Rokaconnect"
         android:allowBackup="false"
         android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false">
         <!-- USB cable mode without USB debugging: opened when the Mac turns the phone into an accessory -->
         <activity

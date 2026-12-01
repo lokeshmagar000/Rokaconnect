@@ -223,6 +223,10 @@ private fun DevicesPage(m: IslandModel, ctx: Context, k: Float, onTouch: () -> U
     when {
         buds != null && BudsLink.problem.value == null -> NoiseSwitch(BudsLink.noise.value, k) { onTouch(); BudsLink.setNoise(it) }
         BudsLink.problem.value == "permission" -> ActionPill(RIcons.buds, "Allow earbuds controls", false, k, Modifier.fillMaxWidth()) { m.expanded = false; m.onOpen(null) }
+        // Samsung's own earbuds app holds the control channel: its noise control is one tap away in Bluetooth settings
+        buds != null && BudsLink.problem.value == "busy" -> ActionPill(RIcons.buds, "Noise control · Bluetooth settings", false, k, Modifier.fillMaxWidth()) {
+            m.expanded = false; BudsLink.openBluetoothSettings(ctx)
+        }
     }
     // quick actions
     var awake by remember { mutableStateOf(MacState.awake.value) }

@@ -503,9 +503,9 @@ fun AboutCard() {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton("Facebook", Modifier.weight(1f)) { open("https://facebook.com/iamlokeshmagar") }
-            SecondaryButton("Instagram", Modifier.weight(1f)) { open("https://instagram.com/iamlokeshmagar") }
-            SecondaryButton("TikTok", Modifier.weight(1f)) { open("https://www.tiktok.com/@lokeshmagar000") }
+            SecondaryButton("Facebook", Modifier.weight(1f), sidePad = 6.dp) { open("https://facebook.com/iamlokeshmagar") }
+            SecondaryButton("Instagram", Modifier.weight(1f), sidePad = 6.dp) { open("https://instagram.com/iamlokeshmagar") }
+            SecondaryButton("TikTok", Modifier.weight(1f), sidePad = 6.dp) { open("https://www.tiktok.com/@lokeshmagar000") }
         }
         Text("Facebook iamlokeshmagar · Instagram @iamlokeshmagar · TikTok @lokeshmagar000", color = Palette.faint, fontSize = 12.sp)
     }
@@ -514,6 +514,6 @@ fun AboutCard() {
 fun size(n: Long): String = when {
     n < 1024 -> "$n B"
     n < 1 shl 20 -> "${n / 1024} KB"
-    n < 1 shl 30 -> String.format("%.1f MB", n / 1048576.0)
-    else -> String.format("%.2f GB", n / 1073741824.0)
+    n < 1 shl 30 -> String.format(java.util.Locale.US, "%.1f MB", n / 1048576.0)
+    else -> String.format(java.util.Locale.US, "%.2f GB", n / 1073741824.0)
 }

@@ -36,16 +36,17 @@ struct DevicesCard: View {
             }
             if galaxy.name != nil { NoiseControl(mode: galaxy.noiseMode) { galaxy.setNoise($0) } }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                DeviceAction(icon: "lock.fill", title: "Lock Mac") { collapse(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MacActions.lock() } }
+                DeviceAction(icon: "lock.fill", title: "Lock Mac") { collapse(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { (NSApp.delegate as? AppDelegate)?.lockScreen.lockWithAnimation() } }
                 DeviceAction(icon: ringing ? "bell.and.waves.left.and.right.fill" : "bell.fill", title: ringing ? "Ringing…" : "Ring phone",
                              active: ringing, enabled: phone != nil) {
                     guard let phone else { return }
                     hub.ring(phone); ringing = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 8) { ringing = false }
                 }
-                DeviceAction(icon: "arrow.up.doc.fill", title: "Send files", enabled: phone != nil) {
-                    guard let phone else { return }
-                    collapse(); hub.pickFiles { hub.sendToPhone($0, phone) }
+                // works for a sleeping phone too: the files wait and go when it next checks in
+                DeviceAction(icon: "arrow.up.doc.fill", title: "Send files", enabled: hub.sendTargets.first != nil) {
+                    guard let target = phone ?? hub.sendTargets.first else { return }
+                    collapse(); hub.pickFiles { hub.sendToPhone($0, target) }
                 }
                 DeviceAction(icon: awake.on ? "sun.max.fill" : "moon.zzz.fill", title: awake.on ? "Awake" : "Keep awake", active: awake.on) { awake.toggle() }
             }

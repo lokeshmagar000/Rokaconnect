@@ -64,7 +64,13 @@ object BudsLink {
         val dev = connectedBuds(ctx, adapter) ?: run { set { name.value = null; problem.value = null }; return }
         val s = runCatching { dev.createRfcommSocketToServiceRecord(SPP).also { it.connect() } }
             .onFailure { android.util.Log.d("RokaBuds", "connect to ${dev.name} failed: $it") }.getOrNull()
-        if (s == null) { set { name.value = dev.name; problem.value = "busy" }; return }
+        if (s == null) {
+            // Samsung's own earbuds app (Galaxy Wearable) holds the control channel — only one app can.
+            // Still show the battery: Android itself knows it (one level for both buds).
+            val level = systemBattery(dev)
+            set { name.value = dev.name; problem.value = "busy"; left.value = level; right.value = level; case.value = null }
+            return
+        }
         android.util.Log.d("RokaBuds", "connected to ${dev.name}")
         socket = s
         set { name.value = dev.name; problem.value = null }
@@ -91,6 +97,24 @@ object BudsLink {
         android.util.Log.d("RokaBuds", "candidates: ${found.map { it.name }}")
         return found.firstOrNull { d -> d.uuids?.any { it.uuid == SPP } == true || (d.name ?: "").contains("Buds", ignoreCase = true) }
     }
+
+    /**
+     * The battery level Android shows for these earbuds (0–100), or null if it doesn't know.
+     * `BluetoothDevice.getBatteryLevel()` is not public Android API, so it's read carefully; on phones where it
+     * isn't available the ring simply shows "—".
+     */
+    private fun systemBattery(dev: BluetoothDevice): Int? = runCatching {
+        (BluetoothDevice::class.java.getMethod("getBatteryLevel").invoke(dev) as? Int)?.takeIf { it in 0..100 }
+    }.getOrNull()
+
+    /**
+     * Opens Android's Bluetooth settings. On Samsung phones, the ⚙ next to the earbuds there opens Samsung's
+     * earbuds page with noise control (its own app holds the earbuds' channel, and its pages can't be opened
+     * reliably from another app).
+     */
+    fun openBluetoothSettings(ctx: Context): Boolean = runCatching {
+        ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    }.getOrDefault(false)
 
     private fun readLoop(s: BluetoothSocket) {
         val ins = runCatching { s.inputStream }.getOrNull() ?: return close()
