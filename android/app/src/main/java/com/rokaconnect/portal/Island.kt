@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.dp
 
 /** What the island shows. Updated from the app or the service, drawn by the overlay. */
 /** What the island shows about a transfer. `rate` is the live speed, e.g. "34.6 MB/s" ("" until known). */
-data class IslandState(val title: String = "", val progress: Float = 0f, val incoming: Boolean = false, val active: Boolean = false, val done: Boolean = false, val rate: String = "")
+/** [paused]: stopped (it can be resumed). [ctl]: the id of the transfer the island's Pause / Cancel buttons control (0 = none). */
+data class IslandState(val title: String = "", val progress: Float = 0f, val incoming: Boolean = false, val active: Boolean = false, val done: Boolean = false, val rate: String = "",
+                       val paused: Boolean = false, val ctl: Long = 0L)
 
 enum class IslandPosition(val label: String) { CAMERA("Camera"), LEFT("Left"), RIGHT("Right"), BOTTOM("Bottom") }
 
@@ -385,6 +387,8 @@ class IslandService : Service() {
                         "fx" -> ArrivalFx.adopt(this, e.optString("fx"), e.optDouble("at", 0.0).toLong())
                         "leave" -> EdgePortal.leave(this)
                         "files" -> wake.trySend(Unit)
+                        // the Mac's island / Settings paused, resumed or cancelled a file this phone is sending
+                        "xfer" -> Xfers.onMacOp(this, e.optString("op"), e.optString("tid"))
                     }
                     if (!pm.isInteractive) throw java.io.IOException("screen off")   // let the line go
                 }

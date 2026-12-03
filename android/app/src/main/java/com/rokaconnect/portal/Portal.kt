@@ -49,12 +49,34 @@ object Portal {
             ?: "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
 }
 
-class PortalException(message: String) : Exception(message)
+open class PortalException(message: String) : Exception(message)
+/** The Mac didn't answer within the time we waited (an older Rokaconnect never answers the v2 hello). */
+class PortalTimeout : PortalException("The Mac didn't answer")
+/** The user paused / cancelled this file: the lanes were closed on purpose. */
+class PausedException : PortalException("Paused")
+class CancelledException : PortalException("Cancelled")
 
-class PortalConnection(host: String, port: Int, private val key: ByteArray) : Closeable {
+/** Pause / cancel switch for one file being sent; it also holds the connections so they can be cut at once. */
+class XferControl {
+    companion object { const val RUN = 0; const val PAUSED = 1; const val CANCELLED = 2 }
+    @Volatile var state = RUN
+    /** The file's fingerprint (known once sending has started); the Mac uses it to match a re-send with what it already has. */
+    @Volatile var tid = ""
+    private val conns = java.util.concurrent.CopyOnWriteArrayList<PortalConnection>()
+    val stopped get() = state != RUN
+    fun add(c: PortalConnection) { conns += c; if (stopped) c.close() }
+    fun pause() { state = PAUSED; closeAll() }
+    fun cancel() { state = CANCELLED; closeAll() }
+    fun closeAll() { conns.forEach { it.close() } }
+    fun reset() { state = RUN; conns.clear() }
+    fun stopException(): PortalException = if (state == CANCELLED) CancelledException() else PausedException()
+}
+
+class PortalConnection(host: String, port: Int, private val key: ByteArray, bigBuffers: Boolean = true) : Closeable {
     private val socket = Socket().apply {
-        // big buffers keep Wi-Fi busy while the next piece is being read and encrypted
-        sendBufferSize = 4 shl 20; receiveBufferSize = 4 shl 20
+        // big buffers keep a cable busy while the next piece is being read and encrypted. Not for Wi-Fi uploads: fixing
+        // the buffer switches Android's automatic tuning off, and the fixed size is often small (4 MB Wi-Fi → 4 MB/s)
+        if (bigBuffers) { sendBufferSize = 4 shl 20; receiveBufferSize = 4 shl 20 }
     }
     private val input: DataInputStream
     private val output: DataOutputStream
@@ -74,6 +96,9 @@ class PortalConnection(host: String, port: Int, private val key: ByteArray) : Cl
         output = DataOutputStream(socket.getOutputStream().buffered(1 shl 20))
     }
 
+    /** How long a read may wait for the Mac (30 s normally). */
+    fun timeout(ms: Int) { runCatching { socket.soTimeout = ms } }
+
     /** Small control frames (headers, "OK"): sealed and sent right away. */
     fun sendFrame(plain: ByteArray, offset: Int = 0, length: Int = plain.size) {
         output.write(seal(enc, keySpec, plain, offset, length)); output.flush()
@@ -85,7 +110,7 @@ class PortalConnection(host: String, port: Int, private val key: ByteArray) : Cl
 
     /** Reads one frame without decrypting it (so another thread can decrypt while the next one arrives). */
     fun recvSealed(): ByteArray {
-        val n = try { input.readInt() } catch (e: Exception) {
+        val n = try { input.readInt() } catch (e: java.net.SocketTimeoutException) { throw PortalTimeout() } catch (e: Exception) {
             throw PortalException("The Mac closed the connection. Check the pairing code in Settings → Portal on the Mac.")
         }
         if (n <= 28 || n > Portal.CHUNK + 64) throw PortalException("Bad frame from Mac")
@@ -121,7 +146,7 @@ class Speedometer(private val report: (String) -> Unit) {
     private val start = System.nanoTime(); private var last = 0L
     /** A finished transfer: remember how fast this link really was (see [SpeedLog]). */
     fun finish(ctx: Context, bytes: Long) = SpeedLog.record(ctx, bytes, (System.nanoTime() - start) / 1e9)
-    fun tick(bytes: Long) {
+    @Synchronized fun tick(bytes: Long) {
         val now = System.nanoTime()
         if (now - last < 500_000_000L) return
         last = now
@@ -226,11 +251,167 @@ class PortalClient(private val ctx: Context, private val host: String, private v
         expectOk(conn)
     }
 
-    /** [edge]/[side]: an edge send (dragged off the phone's edge at this height) — it lands on the Mac's Desktop. */
-    fun sendFile(uri: Uri, edge: Float? = null, side: String? = null, onRate: (String) -> Unit = {}, progress: (Float) -> Unit): String = TransferLocks.hold(ctx) {
+    /**
+     * Sends one file. [edge]/[side]: an edge send (dragged off the phone's edge at this height).
+     *
+     * Over Wi-Fi the file goes through several connections at once ("lanes"): one TCP stream rarely fills a Wi-Fi link, four do.
+     * The Mac remembers which 1 MB pieces arrived, so after a pause, a dropped connection or a closed app, sending
+     * the same file again only sends what is missing. [ctl] pauses / cancels it from outside (the island, the app, the Mac).
+     */
+    fun sendFile(uri: Uri, edge: Float? = null, side: String? = null, ctl: XferControl = XferControl(),
+                 onRate: (String) -> Unit = {}, progress: (Float) -> Unit): String = TransferLocks.hold(ctx) {
         val (name, size) = describe(uri)
-        PortalConnection(host, port, key).use { conn ->
-            conn.sendFrame(header("file", name, size) { if (edge != null) { put("edge", edge.toDouble()); put("side", side ?: "right") } })
+        if (ctl.stopped) throw ctl.stopException()
+        if (!sendParallel(uri, name, size, edge, side, ctl, onRate, progress)) sendPlain(uri, name, size, edge, side, ctl, onRate, progress)
+        name
+    }
+
+    private class Sealed(val len: Int, val frame: ByteArray)
+
+    /** Reads pieces of the file from any position (and, for the odd phone app that can't seek, one after the other). */
+    private inner class ChunkSource(val uri: Uri, val size: Long) : Closeable {
+        private val pfd = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+        private val ch = pfd?.let { runCatching { java.io.FileInputStream(it.fileDescriptor).channel }.getOrNull() }
+        val seekable: Boolean = ch?.let { c -> runCatching { size == 0L || (c.size() == size && c.read(java.nio.ByteBuffer.allocate(1), 0L) == 1) }.getOrDefault(false) } ?: false
+        private var seq: InputStream? = null
+        private var seqPos = 0L
+        private val scratch by lazy { ByteArray(1 shl 16) }
+
+        /** Reads [len] bytes from file position [off] into buf[at…]; returns how many it got. */
+        fun read(off: Long, buf: ByteArray, at: Int, len: Int): Int {
+            if (seekable) {
+                val bb = java.nio.ByteBuffer.wrap(buf, at, len); var total = 0
+                while (total < len) { val n = ch!!.read(bb, off + total); if (n < 0) break; total += n }
+                return total
+            }
+            synchronized(this) {
+                if (seq == null || off < seqPos) { runCatching { seq?.close() }; seq = ctx.contentResolver.openInputStream(uri) ?: throw PortalException("Can't open the file"); seqPos = 0 }
+                val ins = seq!!
+                while (seqPos < off) { val n = ins.read(scratch, 0, minOf(scratch.size.toLong(), off - seqPos).toInt()); if (n < 0) return 0; seqPos += n }
+                var total = 0
+                while (total < len) { val n = ins.read(buf, at + total, len - total); if (n < 0) break; total += n }
+                seqPos += total
+                return total
+            }
+        }
+        override fun close() { runCatching { ch?.close() }; runCatching { pfd?.close() }; runCatching { seq?.close() } }
+    }
+
+    /** Same name + size + first and last bytes → the same file, so a later send can continue where this one stopped. */
+    private fun fingerprint(src: ChunkSource, name: String, size: Long): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update("$name|$size|".toByteArray())
+        val b = ByteArray(256 * 1024)
+        val head = src.read(0, b, 0, minOf(b.size.toLong(), size).toInt()); md.update(b, 0, head)
+        if (src.seekable && size > b.size) { val tail = minOf(64 * 1024L, size).toInt(); val n = src.read(size - tail, b, 0, tail); md.update(b, 0, n) }
+        return md.digest().joinToString("") { "%02x".format(it) }.take(32)
+    }
+
+    private fun laneConn(ctl: XferControl, bigBuffers: Boolean): PortalConnection =
+        PortalConnection(host, port, key, bigBuffers).also { ctl.add(it) }
+
+    /** Reads the Mac's answer to our hello: the bit-map of the pieces it already has. */
+    private fun readHave(conn: PortalConnection): ByteArray {
+        val r = conn.recvFrame()
+        if (String(r, Charsets.UTF_8) == "NOSPACE") throw PortalException("Not enough space on the Mac")
+        return android.util.Base64.decode(JSONObject(String(r, Charsets.UTF_8)).getString("have"), android.util.Base64.NO_WRAP)
+    }
+
+    /** @return false when the Mac doesn't speak this (an older Rokaconnect): the caller then sends the plain way. */
+    private fun sendParallel(uri: Uri, name: String, size: Long, edge: Float?, side: String?, ctl: XferControl,
+                             onRate: (String) -> Unit, progress: (Float) -> Unit): Boolean = ChunkSource(uri, size).use { src ->
+        val tid = fingerprint(src, name, size); ctl.tid = tid
+        val total = ((size + Portal.CHUNK - 1) / Portal.CHUNK).toInt()
+        fun lenOf(i: Int): Int = if (i == total - 1) (size - i.toLong() * Portal.CHUNK).toInt() else Portal.CHUNK
+        val loopback = host == "127.0.0.1"                       // a cable: one stream already fills it
+        val want = if (loopback || !src.seekable || size < 16L shl 20) 1 else 4
+        fun hello(lane: Int) = header("file", name, size) {
+            put("tid", tid); put("lane", lane); put("lanes", want)
+            if (edge != null) { put("edge", edge.toDouble()); put("side", side ?: "right") }
+        }
+        val first = laneConn(ctl, loopback)
+        val have: ByteArray = try {
+            first.sendFrame(hello(0))
+            first.timeout(6_000)                                  // an older Mac never answers: then use the plain way
+            val h = try { readHave(first) } catch (e: PortalTimeout) { first.close(); if (ctl.stopped) throw ctl.stopException(); return@use false }
+            first.timeout(30_000)
+            h
+        } catch (e: Exception) { first.close(); if (ctl.stopped) throw ctl.stopException(); throw e }
+
+        val missing = ArrayList<Int>(); var haveBytes = 0L
+        for (i in 0 until total) {
+            val has = (i shr 3) < have.size && ((have[i shr 3].toInt() shr (i and 7)) and 1) == 1
+            if (has) haveBytes += lenOf(i) else missing += i
+        }
+        progress(if (size > 0) haveBytes.toFloat() / size else 1f)
+        val lanes = minOf(want, maxOf(1, missing.size))
+        val next = java.util.concurrent.atomic.AtomicInteger(0)
+        val sent = java.util.concurrent.atomic.AtomicLong(0)
+        val done = java.util.concurrent.atomic.AtomicLong(haveBytes)
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val speed = Speedometer(onRate)
+
+        fun runLane(conn: PortalConnection) {
+            val q = java.util.concurrent.ArrayBlockingQueue<Any>(4)
+            // one thread reads and encrypts the next pieces while this one sends — disk, crypto and Wi-Fi all work at once
+            val reader = kotlin.concurrent.thread(name = "portal-read") {
+                try {
+                    val c = Cipher.getInstance("AES/GCM/NoPadding"); val k = SecretKeySpec(key, "AES")
+                    val buf = ByteArray(8 + Portal.CHUNK)
+                    while (!ctl.stopped) {
+                        val j = next.getAndIncrement(); if (j >= missing.size) break
+                        val idx = missing[j]; val len = lenOf(idx)
+                        for (b in 0 until 8) buf[b] = (idx.toLong() ushr (56 - 8 * b)).toByte()      // the piece number
+                        if (src.read(idx.toLong() * Portal.CHUNK, buf, 8, len) != len) throw PortalException("File changed while sending")
+                        q.put(Sealed(len, PortalConnection.seal(c, k, buf, 0, 8 + len)))
+                    }
+                    q.put(END)
+                } catch (e: Throwable) { q.offer(e, 1, java.util.concurrent.TimeUnit.SECONDS) }
+            }
+            try {
+                while (true) {
+                    when (val item = q.take()) {
+                        is Sealed -> {
+                            conn.writeSealed(item.frame)
+                            val s = sent.addAndGet(item.len.toLong()); val d = done.addAndGet(item.len.toLong())
+                            progress(if (size > 0) d.toFloat() / size else 1f); speed.tick(s)
+                        }
+                        is Throwable -> throw item
+                        else -> break
+                    }
+                }
+                if (ctl.stopped) throw ctl.stopException()
+                conn.sendFrame(ByteArray(8) { 0xFF.toByte() })      // "this lane has no more pieces"
+                conn.timeout(120_000)                               // the Mac answers once ALL lanes' pieces are in
+                expectOk(conn)
+            } finally { reader.interrupt() }
+        }
+
+        val workers = (0 until lanes).map { lane ->
+            kotlin.concurrent.thread(name = "portal-lane-$lane") {
+                var conn: PortalConnection? = null
+                try {
+                    conn = if (lane == 0) first else laneConn(ctl, loopback).also { it.sendFrame(hello(lane)); readHave(it) }
+                    runLane(conn)
+                } catch (e: Throwable) {
+                    failure.compareAndSet(null, e); ctl.closeAll()          // the other lanes stop too
+                } finally { if (lane != 0) conn?.close() }
+            }
+        }
+        workers.forEach { it.join() }
+        first.close()
+        if (ctl.stopped) throw ctl.stopException()
+        failure.get()?.let { throw it }
+        speed.finish(ctx, sent.get())
+        true
+    }
+
+    /** The plain way (one connection, in order): for a Mac that only knows the first version of the protocol. */
+    private fun sendPlain(uri: Uri, name: String, size: Long, edge: Float?, side: String?, ctl: XferControl,
+                          onRate: (String) -> Unit, progress: (Float) -> Unit) {
+        val conn = laneConn(ctl, true)
+        conn.use {
+            it.sendFrame(header("file", name, size) { if (edge != null) { put("edge", edge.toDouble()); put("side", side ?: "right") } })
             // a second thread reads and encrypts the next pieces while this one sends — disk, crypto and Wi-Fi all work at once
             val queue = java.util.concurrent.ArrayBlockingQueue<Any>(6)
             val reader = kotlin.concurrent.thread(name = "portal-read") {
@@ -246,25 +427,24 @@ class PortalClient(private val ctx: Context, private val host: String, private v
                         }
                     }
                     queue.put(END)
-                } catch (e: Throwable) { queue.put(e) }
+                } catch (e: Throwable) { queue.offer(e, 1, java.util.concurrent.TimeUnit.SECONDS) }
             }
             val speed = Speedometer(onRate)
             var sent = 0L
             try {
                 while (true) {
                     when (val item = queue.take()) {
-                        is ByteArray -> { conn.writeSealed(item); sent += item.size - 32; progress(if (size > 0) sent.toFloat() / size else 1f); speed.tick(sent) }
+                        is ByteArray -> { it.writeSealed(item); sent += item.size - 32; progress(if (size > 0) sent.toFloat() / size else 1f); speed.tick(sent) }
                         is Throwable -> throw item
                         else -> break
                     }
                 }
-                conn.flush()
-            } finally { reader.interrupt() }
+                it.flush()
+            } catch (e: Exception) { if (ctl.stopped) throw ctl.stopException(); throw e } finally { reader.interrupt() }
             if (sent != size) throw PortalException("File changed while sending")
-            expectOk(conn)
+            expectOk(it)
             speed.finish(ctx, sent)
         }
-        name
     }
 
     /** Downloads one item into Downloads/Rokaconnect and returns its content URI. */

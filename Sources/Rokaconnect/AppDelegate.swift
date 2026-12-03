@@ -213,7 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if s.expanded && islandPinned { collapseWork?.cancel(); collapseWork = nil; return }
         if s.expanded {
             let w = IslandMetrics.expandedWidth(notch: s.notchWidth) + 2 * IslandMetrics.ear + 40
-            let h = IslandMetrics.expandedHeight(hasTrack: music.track != nil, devices: music.track == nil || s.page == .devices, notch: s.notchHeight, buds: buds.name != nil) + 24
+            let h = IslandMetrics.expandedHeight(hasTrack: music.track != nil, devices: music.track == nil || s.page == .devices, notch: s.notchHeight, buds: buds.name != nil, strip: TransferHub.shared.stripTransfer != nil) + 24
             if hit(width: w, height: h) { collapseWork?.cancel(); collapseWork = nil }
             else if collapseWork == nil {
                 let work = DispatchWorkItem { [weak self] in

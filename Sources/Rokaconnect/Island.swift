@@ -23,8 +23,8 @@ enum IslandMetrics {
     static let openScale: CGFloat = 0.9
     static func expandedWidth(notch: CGFloat) -> CGFloat { max(333, notch + 180) }
     /// Open island height: the Devices widget, or the player (both start just below the notch).
-    static func expandedHeight(hasTrack: Bool, devices: Bool, notch: CGFloat, buds: Bool = false) -> CGFloat {
-        devices || !hasTrack ? notch + 236 + (buds ? 50 : 0) : notch + 262      // + the earbuds noise-control row
+    static func expandedHeight(hasTrack: Bool, devices: Bool, notch: CGFloat, buds: Bool = false, strip: Bool = false) -> CGFloat {
+        (devices || !hasTrack ? notch + 236 + (buds ? 50 : 0) : notch + 262) + (strip ? IslandTransferStrip.height : 0)      // + the earbuds noise-control row, + a file arriving (Pause / Cancel)
     }
 }
 
@@ -359,7 +359,7 @@ struct IslandView: View {
     var fullOpenSize: CGSize {
         let w = IslandMetrics.expandedWidth(notch: state.notchWidth) + 2 * IslandMetrics.ear
         if hub.consent != nil { return CGSize(width: w, height: state.notchHeight + 104) }
-        return CGSize(width: w, height: IslandMetrics.expandedHeight(hasTrack: music.track != nil, devices: showDevicesPage, notch: state.notchHeight, buds: buds.name != nil))
+        return CGSize(width: w, height: IslandMetrics.expandedHeight(hasTrack: music.track != nil, devices: showDevicesPage, notch: state.notchHeight, buds: buds.name != nil, strip: hub.stripTransfer != nil))
     }
 
     /// The open island shows the Devices widget: always when nothing is playing, or when its tab is picked.
@@ -469,7 +469,7 @@ struct IslandView: View {
                         Circle().stroke(Brand.coral.opacity(0.25), lineWidth: 2)
                         Circle().trim(from: 0, to: max(0.02, hub.active?.progress ?? 0))
                             .stroke(Brand.coral, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
-                        Image(systemName: hub.active?.direction == .outgoing ? "arrow.up" : "arrow.down")
+                        Image(systemName: hub.active?.state == .paused ? "pause.fill" : (hub.active?.direction == .outgoing ? "arrow.up" : "arrow.down"))
                             .font(.system(size: 8, weight: .bold)).foregroundStyle(Brand.coral)
                     }
                     .frame(width: 16, height: 16)
@@ -490,7 +490,7 @@ struct IslandView: View {
                 case .share:
                     // live speed while moving ("34.6 MB/s"), the percentage until the speed is known
                     let t = hub.active
-                    Text(t?.state == .waiting ? "…" : (t?.rateText.isEmpty == false ? t!.rateText : "\(Int((t?.progress ?? 0) * 100))%"))
+                    Text(t?.state == .paused ? "Paused" : t?.state == .waiting ? "…" : (t?.rateText.isEmpty == false ? t!.rateText : "\(Int((t?.progress ?? 0) * 100))%"))
                         .font(.system(size: 10.5, weight: .semibold).monospacedDigit()).foregroundStyle(Brand.coral)
                         .lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
                 case .none: EmptyView()
@@ -527,7 +527,9 @@ struct IslandView: View {
                                 .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
                         }
                     }
-                    .padding(.top, state.notchHeight + 8)
+                    .padding(.top, state.notchHeight + 8 + (hub.stripTransfer != nil ? IslandTransferStrip.height : 0))
+                    // a file is arriving: its progress, Pause and Cancel sit at the top of the open island
+                    if let t = hub.stripTransfer { IslandTransferStrip(t: t).padding(.top, state.notchHeight + 8).transition(.opacity) }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
                 .clipped()

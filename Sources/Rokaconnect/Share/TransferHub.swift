@@ -8,7 +8,7 @@ final class TransferHub: ObservableObject {
 
     enum Channel: String { case android = "Android", iphone = "iPhone", web = "Browser" }
     enum Direction { case incoming, outgoing }
-    enum State: Equatable { case waiting, active, done, failed(String), declined }
+    enum State: Equatable { case waiting, active, paused, done, failed(String), declined }
 
     struct Transfer: Identifiable {
         let id = UUID()
@@ -24,6 +24,10 @@ final class TransferHub: ObservableObject {
         var total: Int64 = 0
         var rate: Double = 0
         var movingSince: Date?
+        /// Fingerprint of a file coming in with pause / resume / cancel (nil = this transfer can't be controlled).
+        var tid: String?
+        /// Why it is paused or waiting ("Paused", "Interrupted…"), shown instead of the speed.
+        var note = ""
         /// "34.6 MB/s" while moving, "" when not known yet.
         var rateText: String { rate > 0 ? String(format: rate >= 100 ? "%.0f MB/s" : "%.1f MB/s", rate) : "" }
         var icon: String {
@@ -167,14 +171,21 @@ final class TransferHub: ObservableObject {
         }
     }
 
-    var active: Transfer? { transfers.first { $0.state == .active || $0.state == .waiting } }
+    var active: Transfer? { transfers.first { $0.state == .active || $0.state == .waiting || $0.state == .paused } }
+    /// The transfer the open island shows controls for (a file from a phone that can be paused or cancelled).
+    var stripTransfer: Transfer? { transfers.first { $0.tid != nil && ($0.state == .active || $0.state == .waiting || $0.state == .paused) } }
+
+    func transfer(_ id: UUID) -> Transfer? { transfers.first { $0.id == id } }
+    func pause(_ id: UUID) { if let tid = transfer(id)?.tid { RecvSessions.shared.pause(tid, byPhone: false) } }
+    func resume(_ id: UUID) { if let tid = transfer(id)?.tid { RecvSessions.shared.resume(tid) } }
+    func cancel(_ id: UUID) { if let tid = transfer(id)?.tid { RecvSessions.shared.cancel(tid, byPhone: false) } }
 
     // MARK: records (always call on main)
 
     @discardableResult
-    func begin(_ dir: Direction, _ channel: Channel, peer: String, title: String, state: State = .active, file: URL? = nil, size: Int64 = 0, animate: Bool = true) -> UUID {
+    func begin(_ dir: Direction, _ channel: Channel, peer: String, title: String, state: State = .active, file: URL? = nil, size: Int64 = 0, animate: Bool = true, tid: String? = nil) -> UUID {
         var t = Transfer(direction: dir, channel: channel, peer: peer, title: title, state: state)
-        t.total = size
+        t.total = size; t.tid = tid
         if dir == .outgoing && animate { landing.launch(file: file, label: title) }     // edge sends have their own portal
         transfers.insert(t, at: 0)
         if transfers.count > 50 { transfers.removeLast(transfers.count - 50) }
@@ -187,10 +198,12 @@ final class TransferHub: ObservableObject {
     }
 
     /// Progress 0…1; also works out the live speed (bytes moved since the first progress ÷ seconds).
-    func progress(_ id: UUID, _ p: Double) {
+    /// `rate` (MB/s), when the sender measured it (a resumed transfer starts above 0 %, so it can't be worked out from the percentage).
+    func progress(_ id: UUID, _ p: Double, rate: Double? = nil) {
         update(id) {
             $0.progress = p
-            if $0.state == .waiting { $0.state = .active }
+            if $0.state == .waiting || $0.state == .paused { $0.state = .active; $0.note = "" }
+            if let rate { $0.rate = rate; return }
             guard $0.total > 0, p > 0 else { return }
             if $0.movingSince == nil { $0.movingSince = Date(); return }
             let secs = Date().timeIntervalSince($0.movingSince!)

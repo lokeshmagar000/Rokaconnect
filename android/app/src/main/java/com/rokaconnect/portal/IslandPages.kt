@@ -58,7 +58,7 @@ const val OPEN_SCALE = 0.88f
 
 /** Height of the open card's content (without the camera clearance). */
 fun pageHeight(m: IslandModel): Dp {
-    val transfer = if (m.transfer.active) 52.dp else 0.dp
+    val transfer = if (m.transfer.active) 58.dp else 0.dp
     val buds = if (BudsLink.name.value != null || BudsLink.problem.value == "permission") 46.dp else 0.dp
     return transfer + 222.dp + buds
 }
@@ -71,30 +71,42 @@ fun OpenCard(m: IslandModel, ctx: Context, onTouch: () -> Unit) {
         Modifier.fillMaxSize().padding(top = g.textTop + 8.dp * k, start = 16.dp * k, end = 16.dp * k, bottom = 12.dp * k),
         verticalArrangement = Arrangement.spacedBy(10.dp * k),
     ) {
-        if (m.transfer.active) TransferStrip(m.transfer, k)
+        if (m.transfer.active) TransferStrip(m.transfer, k, ctx, onTouch)
         DevicesPage(m, ctx, k, onTouch)
     }
 }
 
 // ── pieces ──────────────────────────────────────────────────────────────────
 
+/** The file that is moving: name, progress, speed — and Pause / Resume and Cancel right on the island. */
 @Composable
-private fun TransferStrip(s: IslandState, k: Float) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(42.dp * k)) {
+private fun TransferStrip(s: IslandState, k: Float, ctx: Context, onTouch: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(48.dp * k)) {
         Box(Modifier.size(34.dp * k).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
             Icon(if (s.incoming) RIcons.down else RIcons.up, null, tint = Palette.coral, modifier = Modifier.size(18.dp * k))
         }
-        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(s.title, color = Color.White, fontSize = (13 * k).sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Box(Modifier.padding(top = 5.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f))) {
-                Box(Modifier.fillMaxWidth(s.progress.coerceIn(0f, 1f)).fillMaxHeight().background(Palette.gradient))
+            Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f))) {
+                Box(Modifier.fillMaxWidth(s.progress.coerceIn(0f, 1f)).fillMaxHeight().let { if (s.paused) it.background(Palette.orange) else it.background(Palette.gradient) })
             }
+            // "42% · 34.6 MB/s" while moving, "Paused · 42%" when stopped
+            val pct = "${(s.progress * 100).toInt()}%"
+            Text(if (s.paused) "Paused · $pct" else if (s.rate.isNotEmpty()) "$pct · ${s.rate}" else pct,
+                color = if (s.paused) Palette.orange else Color.White.copy(alpha = 0.65f), fontSize = (10.5 * k).sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
-        // percentage, and the live speed under it while moving
-        Column(horizontalAlignment = Alignment.End) {
-            Text("${(s.progress * 100).toInt()}%", color = Palette.coral, fontSize = (13 * k).sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
-            if (s.rate.isNotEmpty()) Text(s.rate, color = Color.White.copy(alpha = 0.6f), fontSize = (10 * k).sp, maxLines = 1)
+        if (s.ctl != 0L) {
+            RoundButton(if (s.paused) RIcons.play else RIcons.pause, k) { onTouch(); Xfers.togglePause(ctx, s.ctl) }
+            Spacer(Modifier.width(7.dp))
+            RoundButton(RIcons.close, k) { onTouch(); Xfers.cancel(ctx, s.ctl) }
         }
+    }
+}
+
+@Composable
+private fun RoundButton(icon: ImageVector, k: Float, onClick: () -> Unit) {
+    Box(Modifier.size(32.dp * k).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).press(onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(15.dp * k))
     }
 }
 

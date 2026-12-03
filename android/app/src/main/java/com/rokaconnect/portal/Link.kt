@@ -11,7 +11,9 @@ import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-data class Transfer(val id: Long, val title: String, val incoming: Boolean, val progress: Float, val status: String, val uri: Uri? = null)
+/** [ctl]: it can be paused / cancelled (a file being sent, see Xfers). [paused]: stopped on purpose or interrupted — it can be resumed. */
+data class Transfer(val id: Long, val title: String, val incoming: Boolean, val progress: Float, val status: String, val uri: Uri? = null,
+                    val ctl: Boolean = false, val paused: Boolean = false)
 
 /** Transfers + fly-animation requests, shared by the screen and the background service. */
 object TransferLog {
@@ -20,38 +22,44 @@ object TransferLog {
     val fly = mutableStateOf<Fly?>(null)
     private val main = Handler(Looper.getMainLooper())
 
-    fun start(title: String, incoming: Boolean, status: String): Long {
+    fun start(title: String, incoming: Boolean, status: String, ctl: Boolean = false): Long {
         val id = System.nanoTime()
         main.post {
-            items.add(0, Transfer(id, title, incoming, 0f, status))
+            items.add(0, Transfer(id, title, incoming, 0f, status, ctl = ctl))
             if (items.size > 40) items.removeRange(40, items.size)
-            IslandBus.update(IslandState(title, 0f, incoming, active = true))
+            IslandBus.update(IslandState(title, 0f, incoming, active = true, ctl = if (ctl) id else 0L))
         }
         return id
     }
+    /** Stopped on purpose (or interrupted): keeps its progress, and its Resume button. */
+    fun paused(id: Long, status: String) = edit(id) { it.copy(status = status, paused = true) }
+    fun resumed(id: Long) = edit(id) { it.copy(status = "Sending…", paused = false) }
+    fun queued(id: Long) = edit(id) { it.copy(status = "Waiting…", paused = false) }
 
     fun progress(id: Long, p: Float) = edit(id) { it.copy(progress = p) }
     /** Live speed on the row while moving, e.g. "12.4 MB/s · Sending…" (keeps the "…" so it still counts as running). */
     fun rate(id: Long, verb: String, rate: String) = edit(id) { if (it.status.endsWith("…")) it.copy(status = "$rate · $verb…") else it }
-    fun done(id: Long, title: String? = null, status: String, uri: Uri? = null) = edit(id) { it.copy(title = title ?: it.title, progress = 1f, status = status, uri = uri ?: it.uri) }
-    fun failed(id: Long, msg: String) = edit(id) { it.copy(status = msg, progress = 0f) }
+    fun done(id: Long, title: String? = null, status: String, uri: Uri? = null) = edit(id) { it.copy(title = title ?: it.title, progress = 1f, status = status, uri = uri ?: it.uri, ctl = false, paused = false) }
+    fun failed(id: Long, msg: String) = edit(id) { it.copy(status = msg, progress = 0f, ctl = false, paused = false) }
 
     private fun edit(id: Long, f: (Transfer) -> Transfer) = main.post {
         val i = items.indexOfFirst { it.id == id }
         if (i < 0) return@post
         val t = f(items[i]); items[i] = t
-        val finished = t.progress >= 1f && !t.status.endsWith("…")
-        val failed = t.progress == 0f && !t.status.endsWith("…")
+        val finished = t.progress >= 1f && !t.status.endsWith("…") && !t.paused
+        val failed = t.progress == 0f && !t.status.endsWith("…") && !t.paused
+        val ctlId = if (t.ctl) t.id else 0L
         when {
+            t.paused -> IslandBus.update(IslandState(t.title, t.progress, t.incoming, active = true, paused = true, ctl = ctlId))
             finished -> IslandBus.update(IslandState(t.title, 1f, t.incoming, done = true))
             failed -> IslandBus.update(IslandState())
-            else -> IslandBus.update(IslandState(t.title, t.progress, t.incoming, active = true,
+            else -> IslandBus.update(IslandState(t.title, t.progress, t.incoming, active = true, ctl = ctlId,
             rate = t.status.substringBefore(" · ", "").takeIf { it.endsWith("MB/s") } ?: ""))   // "12.4 MB/s · Sending…"
         }
     }
 
     /** Activity → Clear: removes finished and failed items (anything still moving stays). */
-    fun clearFinished() = main.post { items.removeAll { !it.status.endsWith("…") } }
+    fun clearFinished() = main.post { items.removeAll { !it.status.endsWith("…") && !it.paused } }
 
     fun flyNow(uri: Uri?, incoming: Boolean) = main.post { fly.value = Fly(System.nanoTime(), uri, incoming) }
 }

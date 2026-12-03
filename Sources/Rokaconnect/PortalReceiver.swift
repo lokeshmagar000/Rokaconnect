@@ -16,8 +16,10 @@ final class PortalReceiver: ObservableObject {
     private var listener: NWListener?
     private var key: SymmetricKey
     private let landing = PortalLanding()
-    static let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Rokaconnect", isDirectory: true)
+    /// Everything that arrives from a phone lands in one folder on the Desktop: ~/Desktop/RokaConnect.
+    static let folder = (FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+                         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop"))
+        .appendingPathComponent("RokaConnect", isDirectory: true)
 
     init() {
         let c = UserDefaults.standard.string(forKey: "portalCode") ?? Portal.newCode()
@@ -26,6 +28,7 @@ final class PortalReceiver: ObservableObject {
     }
 
     func start() {
+        RecvSessions.shared.sweep()          // half-received files older than a week go
         listener?.cancel()
         do {
             let l = try NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: Portal.port)!)
@@ -88,6 +91,9 @@ final class PortalReceiver: ObservableObject {
                         case "awake-on": KeepAwake.shared.set(true); return true
                         case "awake-off": KeepAwake.shared.set(false); return true
                         case "edge-leave": EdgeLanding.shared.leave(); return true
+                        // the phone's island / app paused or cancelled a file it is sending ("xfer-pause:<tid>")
+                        case let n where n.hasPrefix("xfer-pause:"): RecvSessions.shared.pause(String(n.dropFirst(11)), byPhone: true); return true
+                        case let n where n.hasPrefix("xfer-cancel:"): RecvSessions.shared.cancel(String(n.dropFirst(12)), byPhone: true); return true
                         // the phone picked an arrival effect ("fx:rainbow:1764720000000"): take it if newer
                         case let n where n.hasPrefix("fx:"):
                             let parts = n.split(separator: ":")
@@ -105,6 +111,8 @@ final class PortalReceiver: ObservableObject {
                     }
                     try await conn.sendFrame(Data((ok ? "OK" : "NO").utf8), key); return
                 }
+                // protocol v2: parallel lanes + resume (the phone sends a fingerprint); older phones use the plain way below
+                if hdr.kind == "file", hdr.tid != nil { try await self.receiveV2(hdr, conn, key, watch); return }
                 var text = Data(); var dest: URL?; var writer: FrameWriter?
                 var hid: UUID?
                 if hdr.kind == "file" {
@@ -113,9 +121,8 @@ final class PortalReceiver: ObservableObject {
                     guard hdr.size >= 0, hdr.size <= Safety.freeSpace(at: Self.folder) else {
                         try? await conn.sendFrame(Data("NOSPACE".utf8), key); throw PortalError.rejected
                     }
-                    // an edge send lands on the Desktop (like it crossed over); everything else in Downloads/Rokaconnect
-                    let into = hdr.edge != nil ? (FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first ?? Self.folder) : Self.folder
-                    dest = Self.unique(hdr.name, in: into); FileManager.default.createFile(atPath: dest!.path, contents: nil)
+                    // everything (edge sends too) goes into the RokaConnect folder on the Desktop
+                    dest = Self.unique(hdr.name, in: Self.folder); FileManager.default.createFile(atPath: dest!.path, contents: nil)
                     writer = FrameWriter(try FileHandle(forWritingTo: dest!), key: key)
                     // show it on the island while it arrives (↓ and a percentage)
                     let channel: TransferHub.Channel = hdr.platform == "android" ? .android : .iphone
@@ -148,6 +155,71 @@ final class PortalReceiver: ObservableObject {
                 await MainActor.run { self.received(hdr, file: dest, text: text, transfer: hid) }
             } catch { /* wrong code, expired or dropped connection: ignore */ }
         }
+    }
+
+    /// One lane of a v2 file (see RecvSessions.swift): saves its pieces; the lane that sees the file complete finishes it.
+    private func receiveV2(_ hdr: PortalHeader, _ conn: NWConnection, _ key: SymmetricKey, _ watch: Watchdog) async throws {
+        try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        let s: RecvSession
+        do { s = try RecvSessions.shared.attach(hdr) }
+        catch RecvError.noSpace { try? await conn.sendFrame(Data("NOSPACE".utf8), key); throw PortalError.rejected }
+        catch { throw PortalError.rejected }
+        let (laneID, first) = s.addLane(conn)
+        defer { if s.removeLane(laneID) == 0 { RecvSessions.shared.laneGone(s) } }
+        let channel: TransferHub.Channel = hdr.platform == "android" ? .android : .iphone
+        let peer = hdr.from.isEmpty ? channel.rawValue : hdr.from
+        if first {
+            // a new run: show it on the island (a resumed one wakes the same entry up)
+            await MainActor.run {
+                if let h = s.hub, TransferHub.shared.transfer(h) != nil {
+                    TransferHub.shared.update(h) { $0.state = .active; $0.note = "" }
+                } else {
+                    s.claimHub(TransferHub.shared.begin(.incoming, channel, peer: peer, title: s.name, size: hdr.size, tid: s.tid))
+                    TransferHub.shared.progress(s.hub!, s.progress, rate: 0)
+                }
+            }
+        }
+        try await conn.sendFrame(try JSONSerialization.data(withJSONObject: ["have": s.haveBase64(), "chunk": Portal.chunk, "done": s.haveCount]), key)
+        let writer = LaneWriter(s, key: key)
+        do {
+            while true {
+                let body = try await conn.recvSealed()
+                watch.touch()
+                if body.count == 36 {                                  // 8 bytes sealed = "this lane has no more pieces"
+                    let m = try Portal.open(body, key)
+                    guard m.count == 8, m.allSatisfy({ $0 == 0xFF }) else { throw PortalError.badFrame }
+                    break
+                }
+                try writer.add(body)
+                s.reportProgress()
+            }
+            try writer.finish()
+        } catch { writer.cancel(); s.persist(); throw error }
+        // wait for the other lanes' last pieces, then one lane finishes the file
+        var waited = 0
+        while !s.complete, !s.stopped, waited < 2400 { try await Task.sleep(nanoseconds: 50_000_000); waited += 1; watch.touch() }
+        guard s.complete, !s.isCancelled else { try? await conn.sendFrame(Data("NO".utf8), key); throw PortalError.rejected }
+        if s.beginFinalize() {
+            do {
+                s.closeFile()
+                let dest = Self.unique(s.name, in: Self.folder)
+                try FileManager.default.moveItem(at: s.partURL, to: dest)
+                try? FileManager.default.removeItem(at: s.metaURL)
+                Safety.quarantine(dest, from: hdr.from.isEmpty ? "phone" : hdr.from)         // Gatekeeper-checked like a download
+                RecvSessions.shared.remove(s)
+                s.endFinalize(ok: true)
+                transferLog.notice("received \(s.name, privacy: .public) \(Double(s.size) / 1_048_576, format: .fixed(precision: 1)) MB")
+                await MainActor.run { self.received(s.header, file: dest, text: Data(), transfer: s.hub) }
+            } catch {
+                s.endFinalize(ok: false)
+                if let h = s.hub { await MainActor.run { TransferHub.shared.finish(h, error: "Couldn't save") } }
+                throw error
+            }
+        } else {
+            while !s.finalState.done, !s.finalState.failed { try await Task.sleep(nanoseconds: 30_000_000) }
+            guard s.finalState.done else { throw PortalError.rejected }
+        }
+        try await conn.sendFrame(Data("OK".utf8), key)
     }
 
     /// Phone asks what the Mac offers ("list") or downloads one item ("get", name = index).
@@ -282,7 +354,7 @@ final class PortalReceiver: ObservableObject {
             if Settings.shared.fx == "portal" { EdgeLanding.shared.arrive(file, y: edge, side: h.side ?? "right") }
             else {
                 EdgeLanding.shared.leave()
-                landing.land(file: file, style: Self.landingStyle(""), label: "On your Desktop", from: h.from, edge: (h.side ?? "right", edge))
+                landing.land(file: file, style: Self.landingStyle(""), label: "In RokaConnect", from: h.from, edge: (h.side ?? "right", edge))
             }
             return
         }

@@ -308,5 +308,8 @@ object RIcons {
     val buds = icon("buds", "M7 4a3 3 0 0 0-3 3v3a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3z", "M7 13v6", "M17 4a3 3 0 0 1 3 3v3a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3z", "M17 13v6")
     val lock = icon("lock", "M7 11V8a5 5 0 0 1 10 0v3", "M6 11h12v10H6z")
     val sun = icon("sun", "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0", "M12 2v2", "M12 20v2", "M2 12h2", "M20 12h2", "M4.9 4.9l1.4 1.4", "M17.7 17.7l1.4 1.4", "M4.9 19.1l1.4-1.4", "M17.7 6.3l1.4-1.4")
+    val pause = icon("pause", "M8 5v14", "M16 5v14")
+    val play = icon("play", "M8 5l11 7-11 7z")
+    val close = icon("close", "M6 6l12 12", "M18 6L6 18")
     val eye = icon("eye", "M2 12s3.6-7 10-7s10 7 10 7s-3.6 7-10 7S2 12 2 12z", "M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0")
 }

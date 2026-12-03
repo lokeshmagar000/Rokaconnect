@@ -80,7 +80,7 @@ struct ShareHubSection: View {
             }
         }
         Card { ToggleRow(title: "Sync clipboard automatically", on: $s.autoClipboard) }
-        Caption("Files go straight to the phone and save in Downloads/Rokaconnect, no tapping needed. Or drag files to the screen edge on the phone's side: they go through to the phone. With clipboard sync on, anything you copy on the Mac appears on the phone within a few seconds, and Copy on the phone lands on the Mac.")
+        Caption("Files go straight to the phone and save in Downloads/Rokaconnect on the phone, no tapping needed. Or drag files to the screen edge on the phone's side: they go through to the phone. With clipboard sync on, anything you copy on the Mac appears on the phone within a few seconds, and Copy on the phone lands on the Mac.")
 
         SectionLabel("Android — Quick Share")
         Card {
@@ -119,9 +119,10 @@ struct TransferHistory: View {
                         Text(t.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
                         Text("\(t.direction == .incoming ? "From" : "To") \(t.peer) · \(t.channel.rawValue) · \(stateText(t))")
                             .font(.system(size: 10.5)).opacity(0.6).lineLimit(1)
-                        if t.state == .active { ProgressView(value: t.progress).progressViewStyle(.linear).tint(.white).controlSize(.small) }
+                        if t.state == .active || t.state == .paused { ProgressView(value: t.progress).progressViewStyle(.linear).tint(.white).controlSize(.small) }
                     }
                     Spacer()
+                    if t.tid != nil, t.state == .active || t.state == .waiting || t.state == .paused { TransferControlButtons(t: t, size: 26) }
                     if let f = t.files.first {
                         Button { NSWorkspace.shared.activateFileViewerSelecting(t.files) } label: { Image(systemName: "magnifyingglass.circle.fill").font(.system(size: 16)).opacity(0.7) }
                             .buttonStyle(.plain).help("Show \(f.lastPathComponent) in Finder")
@@ -134,6 +135,7 @@ struct TransferHistory: View {
         switch t.state {
         case .waiting: "Waiting"
         case .active: "\(Int(t.progress * 100))%" + (t.rateText.isEmpty ? "" : " · \(t.rateText)")
+        case .paused: (t.note.isEmpty ? "Paused" : t.note) + " · \(Int(t.progress * 100))%"
         case .done: t.date.formatted(date: .omitted, time: .shortened)
         case .failed(let m): m
         case .declined: "Declined"

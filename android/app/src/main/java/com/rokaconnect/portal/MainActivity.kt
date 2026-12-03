@@ -206,14 +206,11 @@ class AppState(val ctx: Context) {
     }
 
     suspend fun send(uris: List<Uri>) {
-        val c = client() ?: run { pendingShares.addAll(uris); message = "Will send as soon as your Mac is found"; return }
+        if (client() == null) { pendingShares.addAll(uris); message = "Will send as soon as your Mac is found"; return }
+        // every file is its own transfer (one after another): it can be paused, resumed and cancelled from the island or the list
         for (u in uris) {
-            val id = TransferLog.start(displayName(u), incoming = false, status = "Sending…")
             TransferLog.flyNow(u, incoming = false)
-            try {
-                val name = withContext(Dispatchers.IO) { c.sendFile(u, onRate = { r -> TransferLog.rate(id, "Sending", r) }) { p -> TransferLog.progress(id, p) } }
-                TransferLog.done(id, title = name, status = "Sent to Mac")
-            } catch (e: Exception) { TransferLog.failed(id, e.message ?: "Failed") }
+            Xfers.enqueue(ctx, u, displayName(u), doneStatus = "Sent to Mac · Desktop › RokaConnect") { client() }
         }
     }
 
@@ -406,8 +403,20 @@ fun ActivitySection(s: AppState) {
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(t.title, color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (moving) GradientProgress(t.progress, Modifier.padding(vertical = 6.dp))
-                    Text(t.status, color = Palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (moving || (t.paused && t.progress > 0f)) GradientProgress(t.progress, Modifier.padding(vertical = 6.dp))
+                    Text(if (t.paused && t.progress > 0f) "${t.status} · ${(t.progress * 100).toInt()}%" else t.status,
+                        color = if (t.paused) Palette.orange else Palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // Pause / Resume and Cancel, for a file that is being sent
+                if (t.ctl && (t.status.endsWith("…") || t.paused)) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(Palette.raised).pressable { Xfers.togglePause(s.ctx, t.id) }, contentAlignment = Alignment.Center) {
+                        Icon(if (t.paused) RIcons.play else RIcons.pause, if (t.paused) "Resume" else "Pause", tint = Palette.coral, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(Palette.raised).pressable { Xfers.cancel(s.ctx, t.id) }, contentAlignment = Alignment.Center) {
+                        Icon(RIcons.close, "Cancel", tint = Palette.ink, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }

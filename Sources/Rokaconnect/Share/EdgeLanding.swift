@@ -73,7 +73,7 @@ final class EdgeLanding {
     func arrive(_ file: URL, y: Double, side: String) {
         PortalLanding.thumbnail(file) { img in
             DispatchQueue.main.async {
-                self.show(img, title: "On your Desktop", subtitle: file.lastPathComponent, y: y, side: side, from: .outside, to: .inside)
+                self.show(img, title: "In RokaConnect", subtitle: file.lastPathComponent, y: y, side: side, from: .outside, to: .inside)
                 if Settings.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
             }
         }

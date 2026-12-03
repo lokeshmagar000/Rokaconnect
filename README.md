@@ -26,6 +26,7 @@
   straight to the phone, no device to pick. While you hold, a soft rainbow glow lights up both edges and the item
   peeks through on the other screen at the same height. Works the other way too (see below).
 - **Arrival effects.** Portal, Rainbow, Paper plane, Volcano, Classic or Off — pick one on either device and the other follows.
+- **Pause, resume and cancel** a file arriving from the phone, right at the top of the open island (and in Settings → Recent transfers).
 - **USB cable mode.** Plug in your Android phone and transfers go through the cable automatically.
   It is about 2× faster than Wi-Fi even on a USB 2.0 cable, and faster still on a USB 3 cable.
 - **Clipboard sync.** Copy on the Mac, paste on the phone, and the other way round.
@@ -39,9 +40,12 @@
 - **Extras.** Per-app equalizer, battery and AirPods alerts, weather, Touch ID lock for Settings.
 
 ### Android app
-- **Send photos and files** to the Mac in one tap, or with Share → Rokaconnect from any app.
+- **Send photos and files** to the Mac in one tap, or with Share → Rokaconnect from any app. They are saved in
+  the `RokaConnect` folder on the Mac's Desktop.
+- **Pause, resume and cancel** a file while it is being sent, from the phone island, the app's Activity list or the
+  Mac's island. If a transfer is cut off (Wi-Fi lost, app closed), sending the same file again continues where it stopped.
 - **Edge send.** Drag a photo off the phone's edge (from Samsung Gallery or any app that lets you drag) and it
-  comes into the Mac through its screen edge and lands on the Desktop.
+  comes into the Mac through its screen edge and lands in the `RokaConnect` folder on the Desktop.
 - **The same arrival effects as the Mac**, kept in sync with it.
 - **Receive automatically.** Files the Mac sends are saved to `Downloads/Rokaconnect`, even with the app closed.
 - **Phone island.** A small island around the camera hole that shows transfers over any app.
@@ -60,7 +64,7 @@ across the gap between the two screens:
 1. **Mac → phone:** drag files from Finder to the Mac's screen edge facing the phone. Hold, and the phone's facing
    edge glows with the item peeking in at the same height. Let go and it flies in on the phone.
 2. **Phone → Mac:** drag a photo off the phone's edge. The Mac's edge glows, and when you let go the photo comes
-   in and is saved on the Desktop.
+   in and is saved in the `RokaConnect` folder on the Desktop.
 
 With the **Portal** effect, the spinning portal ring opens at the edge instead of the glow.
 
@@ -147,7 +151,7 @@ Measured on a Galaxy S24 Ultra with the USB 2.0 cable that comes in the box (300
 
 | | Speed |
 |---|---|
-| Wi-Fi | 15.5 MB/s |
+| Wi-Fi, phone → Mac | 13.2 MB/s (200 MB file, 4 connections at once — depends on the Wi-Fi signal) |
 | USB cable, phone → Mac | 34.6 MB/s |
 | USB cable, Mac → phone | 33.4 MB/s (adb) · 22.9 MB/s (no USB debugging) |
 

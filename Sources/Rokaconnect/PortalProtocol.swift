@@ -13,6 +13,10 @@ struct PortalHeader: Codable {
     var ts: Double
     var from: String
     var platform: String? = nil   // "android" from the Android app
+    /// Protocol v2 (parallel, resumable): a fingerprint of the file, so the Mac can match a re-send with what already arrived.
+    var tid: String? = nil
+    var lane: Int? = nil
+    var lanes: Int? = nil
     var battery: Int? = nil       // the phone's battery % (sent with every check-in, for the Devices widget)
     var charging: Bool? = nil
     /// Edge send: the phone pushed this file off its edge at this height (0 top … 1 bottom); nil = a normal send.

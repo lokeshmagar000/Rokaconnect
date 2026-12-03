@@ -213,8 +213,8 @@ private fun Compact(primary: Live?, g: IslandGeo) {
         Spacer(Modifier.width(g.holeW))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             when (primary) {
-                is Live.Transfer -> Text(if (primary.s.done) (if (primary.s.incoming) "Saved" else "Sent") else primary.s.rate.replace(Regex("\\.\\d"), "").ifEmpty { "${(primary.s.progress * 100).toInt()}%" },   // "41 MB/s" fits the pill
-                    color = if (primary.s.done) Color(0xFF7CF29C) else Color(0xFF66DCFF), fontSize = (12 * g.k).sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                is Live.Transfer -> Text(if (primary.s.done) (if (primary.s.incoming) "Saved" else "Sent") else if (primary.s.paused) "Paused" else primary.s.rate.replace(Regex("\\.\\d"), "").ifEmpty { "${(primary.s.progress * 100).toInt()}%" },   // "41 MB/s" fits the pill
+                    color = if (primary.s.done) Color(0xFF7CF29C) else if (primary.s.paused) Color(0xFFFFC27A) else Color(0xFF66DCFF), fontSize = (12 * g.k).sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -236,7 +236,7 @@ private fun ProgressRing(s: IslandState, size: Dp) {
             drawArc(Color.White.copy(alpha = 0.22f), 0f, 360f, false, style = st)
             drawArc(if (s.done) Color(0xFF7CF29C) else Color(0xFF66DCFF), -90f, 360f * (if (s.done) 1f else s.progress.coerceIn(0.02f, 1f)), false, style = st)
         }
-        Text(if (s.done) "✓" else if (s.incoming) "↓" else "↑", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(if (s.done) "✓" else if (s.paused) "II" else if (s.incoming) "↓" else "↑", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
 }
 

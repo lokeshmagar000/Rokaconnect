@@ -122,17 +122,11 @@ object EdgeSend {
         private fun send(uris: List<Uri>, y: Float) {
             if (uris.isEmpty()) return
             thread(name = "edge-send") {
-                val c = client()
                 for (u in uris) {
-                    val id = TransferLog.start(nameOf(u), incoming = false, status = "Sending…")
-                    if (!hasPermission(ctx)) { TransferLog.failed(id, "Allow Photos and videos in Rokaconnect → Setup"); continue }
-                    if (c == null) { TransferLog.failed(id, "Mac not found"); continue }
-                    try {
-                        val name = c.sendFile(u, edge = y.coerceIn(0f, 1f), side = macSide(ctx), onRate = { r -> TransferLog.rate(id, "Sending", r) }) { p -> TransferLog.progress(id, p) }
-                        TransferLog.done(id, title = name, status = "On your Mac's Desktop")
-                    } catch (e: SecurityException) {
-                        TransferLog.failed(id, "Allow Photos and videos in Rokaconnect → Setup")
-                    } catch (e: Exception) { TransferLog.failed(id, e.message ?: "Failed") }
+                    if (!hasPermission(ctx)) { TransferLog.failed(TransferLog.start(nameOf(u), incoming = false, status = "Sending…"), "Allow Photos and videos in Rokaconnect → Setup"); continue }
+                    // each photo is its own transfer, with Pause / Cancel on the island and in the app
+                    Xfers.enqueue(ctx, u, nameOf(u), edge = y.coerceIn(0f, 1f), side = macSide(ctx), queued = false,
+                        doneStatus = "On your Mac · Desktop › RokaConnect") { client() }
                 }
             }
         }
