@@ -190,8 +190,8 @@ final class RecvSessions {
     func pause(_ tid: String, byPhone: Bool) {
         guard let s = session(tid) else { return }
         s.markPaused(); s.closeLanes(); s.persist()
-        let hid = s.hub
-        DispatchQueue.main.async { if let hid { TransferHub.shared.update(hid) { $0.state = .paused; $0.note = byPhone ? "Paused on phone" : "Paused" } } }
+        let hid = s.hub, p = s.progress          // the latest progress too (reports are only sent twice a second)
+        DispatchQueue.main.async { if let hid { TransferHub.shared.update(hid) { $0.state = .paused; $0.progress = p; $0.note = byPhone ? "Paused on phone" : "Paused" } } }
         if !byPhone { EdgeWatch.shared.push(["e": "xfer", "op": "pause", "tid": s.tid]) }
     }
 
@@ -219,8 +219,8 @@ final class RecvSessions {
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in
             guard let self, s.laneCount == 0, !s.stopped, !s.finalState.done, !s.complete else { return }
             s.persist()
-            let hid = s.hub
-            DispatchQueue.main.async { if let hid { TransferHub.shared.update(hid) { if $0.state == .active || $0.state == .waiting { $0.state = .paused; $0.note = "Interrupted" } } } }
+            let hid = s.hub, p = s.progress
+            DispatchQueue.main.async { if let hid { TransferHub.shared.update(hid) { if $0.state == .active || $0.state == .waiting { $0.state = .paused; $0.progress = p; $0.note = "Interrupted" } } } }
             _ = self
         }
     }

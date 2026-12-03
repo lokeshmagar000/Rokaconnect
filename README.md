@@ -84,6 +84,19 @@ With the **Portal** effect, the spinning portal ring opens at the edge instead o
   <img src="docs/mac-portal-arrival.png" width="640" alt="Portal animation on the Mac">
 </p>
 
+## Pause, resume and cancel
+
+While a file goes from the phone to the Mac, open either island (or the app's Activity list) to pause ⏸, resume ▶
+or cancel ✕ it. A button on one device works on both. If the transfer is cut off — Wi-Fi lost, app closed, phone
+asleep — just send the same file again: the Mac remembers which pieces already arrived and only the rest travels.
+Cancel deletes what had arrived on the Mac.
+
+<p align="center">
+  <img src="docs/mac-island-pause.png" width="430" alt="A paused file at the top of the Mac's open island">
+  &nbsp;
+  <img src="docs/android-island-pause.png" width="210" alt="The same file paused on the phone island">
+</p>
+
 ## Privacy
 
 - Everything stays on your local network. There is no server and no account.
