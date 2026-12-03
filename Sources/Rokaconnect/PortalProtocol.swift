@@ -15,6 +15,13 @@ struct PortalHeader: Codable {
     var platform: String? = nil   // "android" from the Android app
     var battery: Int? = nil       // the phone's battery % (sent with every check-in, for the Devices widget)
     var charging: Bool? = nil
+    /// Edge send: the phone pushed this file off its edge at this height (0 top … 1 bottom); nil = a normal send.
+    var edge: Double? = nil
+    /// Which side of the Mac the phone sits on for edge send: "right" (default) or "left".
+    var side: String? = nil
+    /// The phone's arrival effect and when it was picked (ms) — the newer pick wins on both (see Settings.adoptFx).
+    var fx: String? = nil
+    var fxAt: Double? = nil
 }
 
 enum PortalError: Error { case closed, badFrame, expired, rejected }

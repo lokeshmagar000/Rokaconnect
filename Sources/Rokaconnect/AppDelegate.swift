@@ -62,9 +62,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let phone = TransferHub.shared.onlinePhones.first { t.invalidate(); TransferHub.shared.sendToPhone(p.split(separator: "|").map { URL(fileURLWithPath: String($0)) }, phone) }   // several: "a|b|c"
             }
         }
+        if UserDefaults.standard.bool(forKey: "debugOpenSettings") {   // test aid: open Settings for a screenshot
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.showSettings() }
+        }
+        if UserDefaults.standard.bool(forKey: "debugEdgeHover") {   // test aid: a held item gliding up and down the edge for 4 s
+            for i in 0..<80 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2 + Double(i) * 0.05) {
+                    EdgeLanding.shared.hover(y: 0.5 + 0.35 * sin(Double(i) / 80 * 2 * .pi), side: "right", peek: true)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { EdgeLanding.shared.debugSnapshot(NSTemporaryDirectory() + "edge.png") }
+        }
+        if let p = UserDefaults.standard.string(forKey: "debugEdgeSend") {   // test aid: an edge drop once the phone checks in
+            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in
+                if TransferHub.shared.onlinePhones.first != nil { t.invalidate(); EdgeDrop.shared.testDrop([URL(fileURLWithPath: p)]) }
+            }
+        }
         #endif
         hubWatch = TransferHub.shared.$consent.receive(on: DispatchQueue.main).sink { [weak self] c in self?.consentChanged(c != nil) }
-        stagedWatch = TransferHub.shared.$staged.receive(on: DispatchQueue.main).sink { [weak self] s in if !s.isEmpty { self?.forceOpen() } }
         applyCorners()
         cancel = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.applyCorners() }
         NotificationCenter.default.addObserver(self, selector: #selector(reposition),
@@ -193,8 +208,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         func hit(width w: CGFloat, height h: CGFloat) -> Bool {
             p.x >= mid - w / 2 && p.x <= mid + w / 2 && p.y >= top - h && p.y <= top + 40
         }
-        // the drag ended without a drop (button released): back to normal
-        if s.fileDrag && !fileDrag && NSEvent.pressedMouseButtons == 0 { s.fileDrag = false }
+        // files being dragged: the screen edge on the phone's side catches them (edge send); otherwise back to normal
+        EdgeDrop.shared.setDragging(fileDrag || (EdgeDrop.shared.dragging && NSEvent.pressedMouseButtons != 0))
         if s.expanded && islandPinned { collapseWork?.cancel(); collapseWork = nil; return }
         if s.expanded {
             let w = IslandMetrics.expandedWidth(notch: s.notchWidth) + 2 * IslandMetrics.ear + 40
@@ -203,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             else if collapseWork == nil {
                 let work = DispatchWorkItem { [weak self] in
                     guard let self else { return }
-                    self.island.expanded = false; self.island.fileDrag = false; self.panel.ignoresMouseEvents = true; self.collapseWork = nil
+                    self.island.expanded = false; self.panel.ignoresMouseEvents = true; self.collapseWork = nil
                     self.lastToggle = Date()
                 }
                 collapseWork = work
@@ -212,13 +227,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
             }
         } else if click || Date().timeIntervalSince(lastToggle) > 0.35 {
-            // dragging files: a bigger catch area, and the island always opens so the drop can land on it
-            if fileDrag, hit(width: s.notchWidth + 120, height: s.notchHeight + 30) {
-                s.fileDrag = true
-                s.expanded = true; panel.ignoresMouseEvents = false; lastToggle = Date()
-                if Settings.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default) }
-                return
-            }
             let over = hit(width: s.notchWidth + 40, height: s.notchHeight + 4)
             // nothing to show (no music, no transfer)? hovering only bounces the island — it doesn't open (click still does)
             let hasContent = music.track != nil || TransferHub.shared.active != nil || TransferHub.shared.justFinished != nil
@@ -240,15 +248,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     var hideItem: NSMenuItem!
     var hubWatch: AnyCancellable?
-    var stagedWatch: AnyCancellable?
 
-    /// The island stays open while it is asking for consent or holding dropped files.
-    var islandPinned: Bool { TransferHub.shared.consent != nil || !TransferHub.shared.staged.isEmpty }
+    /// The island stays open while it is asking for consent.
+    var islandPinned: Bool { TransferHub.shared.consent != nil }
 
     /// Closes the open island right away (used by the Devices widget before locking or picking files).
     func collapseIsland() {
         collapseWork?.cancel(); collapseWork = nil
-        island.expanded = false; island.fileDrag = false; panel.ignoresMouseEvents = true; lastToggle = Date()
+        island.expanded = false; panel.ignoresMouseEvents = true; lastToggle = Date()
     }
 
     func forceOpen() {
@@ -261,7 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if asking {
             forceOpen()
             NSSound(named: "Glass")?.play()
-        } else if TransferHub.shared.staged.isEmpty {
+        } else {
             island.expanded = false; panel.ignoresMouseEvents = true; lastToggle = Date()
         }
     }

@@ -43,6 +43,7 @@ final class TransferHub: ObservableObject {
     struct AppPeer: Identifiable, Hashable {
         var id: String { name }; let name: String; let platform: String; var lastSeen: Date
         var battery: Int? = nil; var charging = false          // reported by the phone on each check-in
+        var side = "right"                                      // which side of the Mac the phone sits on (edge send)
         /// Checked in within the last 20 s (it checks in every few seconds while awake).
         var online: Bool { Date().timeIntervalSince(lastSeen) < 20 }
     }
@@ -123,14 +124,17 @@ final class TransferHub: ObservableObject {
         return Date().timeIntervalSince(p.at) < 120 ? p.text : nil
     }
 
-    func phoneCheckedIn(_ name: String, platform: String, battery: Int? = nil, charging: Bool? = nil) {
+    func phoneCheckedIn(_ name: String, platform: String, battery: Int? = nil, charging: Bool? = nil, side: String? = nil, fx: String? = nil, fxAt: Double? = nil) {
+        if let fx, let fxAt { Settings.shared.adoptFx(fx, at: fxAt) }      // the phone's newer effect pick
         // lets the USB accessory mode switch plugged-in Android phones (only once a phone with the app is known)
         if platform == "android", !UserDefaults.standard.bool(forKey: "knowsAndroidPhone") { UserDefaults.standard.set(true, forKey: "knowsAndroidPhone") }
         if let i = appPeers.firstIndex(where: { $0.name == name }) {
             appPeers[i].lastSeen = Date()
             if let battery { appPeers[i].battery = battery; appPeers[i].charging = charging ?? false }
+            if let side, appPeers[i].side != side { appPeers[i].side = side; EdgeDrop.shared.phoneSideChanged() }
         } else {
-            appPeers.insert(AppPeer(name: name, platform: platform, lastSeen: Date(), battery: battery, charging: charging ?? false), at: 0)
+            appPeers.insert(AppPeer(name: name, platform: platform, lastSeen: Date(), battery: battery, charging: charging ?? false, side: side ?? "right"), at: 0)
+            EdgeDrop.shared.phoneSideChanged()
             rememberPhones()
         }
     }
@@ -142,11 +146,12 @@ final class TransferHub: ObservableObject {
     func takeRing(_ phone: String) -> Bool { ringRequested.remove(phone) != nil }
 
     /// Sends straight to a phone running the app: it picks the files up on its next check-in and saves them automatically.
-    func sendToPhone(_ urls: [URL], _ phone: AppPeer) { addToOutbox(urls, to: phone.name) }
+    func sendToPhone(_ urls: [URL], _ phone: AppPeer, edge: Double? = nil) { addToOutbox(urls, to: phone.name, edge: edge) }
+    /// Edge send: the height (0 top … 1 bottom) a file left the Mac's screen edge at, so the phone shows it
+    /// coming in at the same height.
+    private(set) var outboxEdge: [URL: Double] = [:]
 
-    func removeFromOutbox(_ u: URL) { outbox.removeAll { $0 == u }; outboxIDs[u] = nil; outboxTargets[u] = nil }
-    /// Files dropped on the island, waiting for the user to pick where they go.
-    @Published var staged: [URL] = []
+    func removeFromOutbox(_ u: URL) { outbox.removeAll { $0 == u }; outboxIDs[u] = nil; outboxTargets[u] = nil; outboxEdge[u] = nil }
 
     private var consentWaiters: [UUID: (Bool) -> Void] = [:]
     private var consentQueue: [Consent] = []
@@ -167,10 +172,10 @@ final class TransferHub: ObservableObject {
     // MARK: records (always call on main)
 
     @discardableResult
-    func begin(_ dir: Direction, _ channel: Channel, peer: String, title: String, state: State = .active, file: URL? = nil, size: Int64 = 0) -> UUID {
+    func begin(_ dir: Direction, _ channel: Channel, peer: String, title: String, state: State = .active, file: URL? = nil, size: Int64 = 0, animate: Bool = true) -> UUID {
         var t = Transfer(direction: dir, channel: channel, peer: peer, title: title, state: state)
         t.total = size
-        if dir == .outgoing { landing.launch(file: file, label: title) }
+        if dir == .outgoing && animate { landing.launch(file: file, label: title) }     // edge sends have their own portal
         transfers.insert(t, at: 0)
         if transfers.count > 50 { transfers.removeLast(transfers.count - 50) }
         return t.id
@@ -195,14 +200,14 @@ final class TransferHub: ObservableObject {
     /// Sets the size once it's known (Quick Share learns it after the offer).
     func setTotal(_ id: UUID, _ bytes: Int64) { update(id) { $0.total = bytes } }
 
-    func finish(_ id: UUID, files: [URL] = [], error: String? = nil) {
+    func finish(_ id: UUID, files: [URL] = [], error: String? = nil, land: Bool = true) {
         update(id) {
             $0.files += files
             if case .declined = $0.state { return }
             $0.state = error.map { .failed($0) } ?? .done
             if error == nil { $0.progress = 1 }
         }
-        guard error == nil, let t = transfers.first(where: { $0.id == id }), t.direction == .incoming else { return }
+        guard land, error == nil, let t = transfers.first(where: { $0.id == id }), t.direction == .incoming else { return }
         let first = files.first ?? t.files.first
         landing.land(file: first, style: PortalReceiver.landingStyle(""), label: first?.lastPathComponent ?? t.title, from: t.peer)
     }
@@ -232,12 +237,14 @@ final class TransferHub: ObservableObject {
 
     // MARK: outbox / staging
 
-    func addToOutbox(_ urls: [URL], to phone: String? = nil) {
+    func addToOutbox(_ urls: [URL], to phone: String? = nil, edge: Double? = nil) {
         for u in urls {
             if !outbox.contains(u) { outbox.append(u) }
             nextOutboxID += 1; outboxIDs[u] = nextOutboxID     // a fresh id makes phones fetch it again
             outboxTargets[u] = phone
+            outboxEdge[u] = edge
         }
+        if phone != nil { EdgeWatch.shared.push(["e": "files"]) }   // the phone fetches at once (if its live line is open)
     }
 
     func pickFiles(_ done: @escaping ([URL]) -> Void) {

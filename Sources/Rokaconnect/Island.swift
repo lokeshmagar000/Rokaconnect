@@ -9,7 +9,6 @@ final class IslandState: ObservableObject {
     /// Bumped to make the island give a little bounce (hover with nothing to show, transfer start/finish).
     @Published var bump = 0
     /// Files are being dragged towards the notch: the open island shows the drop zone.
-    @Published var fileDrag = false
     /// With music playing, the open island shows the player (.music) or the Devices widget.
     @Published var page: IslandPage = .music
     let notchWidth: CGFloat
@@ -323,7 +322,6 @@ struct IslandView: View {
     @ObservedObject var buds: GalaxyBuds
     @ObservedObject var settings = Settings.shared
     @ObservedObject var hub = TransferHub.shared
-    @State private var dropHover = false
     @State private var pressed = false     // finger/mouse down on the island
     @State private var pop = false         // little bounce when the island opens
     @State private var hop = false         // stretchy bounce: hover with nothing to show, transfers
@@ -361,16 +359,12 @@ struct IslandView: View {
     var fullOpenSize: CGSize {
         let w = IslandMetrics.expandedWidth(notch: state.notchWidth) + 2 * IslandMetrics.ear
         if hub.consent != nil { return CGSize(width: w, height: state.notchHeight + 104) }
-        if !hub.staged.isEmpty { return CGSize(width: w, height: state.notchHeight + 160) }
-        if showDropZone { return CGSize(width: w, height: state.notchHeight + 92) }
         return CGSize(width: w, height: IslandMetrics.expandedHeight(hasTrack: music.track != nil, devices: showDevicesPage, notch: state.notchHeight, buds: buds.name != nil))
     }
 
     /// The open island shows the Devices widget: always when nothing is playing, or when its tab is picked.
     var showDevicesPage: Bool { music.track == nil || state.page == .devices }
 
-    /// Dragging files over the notch (and nothing else needs the space).
-    var showDropZone: Bool { (state.fileDrag || dropHover) && hub.staged.isEmpty && hub.consent == nil }
 
     var light: Bool { settings.theme == .light && state.expanded && !state.welcome }
     var glassTint: Color {
@@ -424,7 +418,6 @@ struct IslandView: View {
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipShape(shape)                // nothing is ever drawn outside the island, even mid-animation
-        .onDrop(of: [.fileURL], isTargeted: $dropHover) { stageDrop($0) }
         // reaction: squeeze while pressed, spring back on release; bounce when it opens
         .scaleEffect(x: pressed ? 0.95 : (pop ? 1.035 : (hop ? 1.07 : 1)),
                      y: pressed ? 0.95 : (pop ? 1.035 : (hop ? 1.16 : 1)), anchor: .top)
@@ -449,8 +442,6 @@ struct IslandView: View {
         }
         .foregroundStyle(fg)
         .animation(DS.motion(.spring(response: 0.42, dampingFraction: 0.9), reduce: reduceMotion), value: hub.consent?.id)
-        .animation(DS.motion(.spring(response: 0.42, dampingFraction: 0.9), reduce: reduceMotion), value: hub.staged.count)
-        .animation(DS.motion(.spring(response: 0.38, dampingFraction: 0.78), reduce: reduceMotion), value: showDropZone)
         .animation(DS.motion(.spring(response: 0.42, dampingFraction: 0.82), reduce: reduceMotion), value: state.page)
         // opening: a gentle bounce · closing: a softer settle
         .animation(DS.motion(state.expanded ? .spring(response: 0.42, dampingFraction: 0.72) : .spring(response: 0.38, dampingFraction: 0.8), reduce: reduceMotion), value: state.expanded)
@@ -516,12 +507,6 @@ struct IslandView: View {
         Group {
             if let c = hub.consent {
                 ConsentCard(consent: c).padding(.top, state.notchHeight + 8).frame(maxHeight: .infinity, alignment: .top)
-            } else if !hub.staged.isEmpty {
-                SendCard().padding(.top, state.notchHeight + 10).frame(maxHeight: .infinity, alignment: .top)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
-            } else if showDropZone {
-                DropZone(targeted: dropHover).padding(.top, state.notchHeight + 8).padding(.horizontal, 2)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             } else {
                 ZStack(alignment: .top) {
                     // music page: the artwork fills the top of the island edge to edge, fading into black

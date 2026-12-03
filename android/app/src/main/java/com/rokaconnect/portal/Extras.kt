@@ -256,6 +256,28 @@ fun IslandCard(s: AppState) {
     }
 }
 
+/**
+ * Edge send: drag a photo off the phone's edge to the Mac, and files dragged to the Mac's edge come in here
+ * (see EdgeSend.kt). Its own section, so it shows even when the island is off (it works without the island).
+ */
+@Composable
+fun EdgeSendSection() {
+    val ctx = LocalContext.current
+    var edgeOn by remember { mutableStateOf(EdgeSend.enabled(ctx)) }
+    var macLeft by remember { mutableStateOf(EdgeSend.macSide(ctx) == "left") }
+    Section(label = "Edge send") {
+        SwitchRow(RIcons.up, "Edge send", "Drag a photo off the ${if (macLeft) "right" else "left"} edge to the Mac", edgeOn) {
+            edgeOn = it; EdgeSend.setEnabled(ctx, it); IslandBus.sync(ctx)
+        }
+        if (edgeOn) {
+            Hairline()
+            SwitchRow(RIcons.laptop, "Phone on the Mac's left", "Off: the phone sits on the Mac's right", macLeft) {
+                macLeft = it; EdgeSend.setMacSide(ctx, if (it) "left" else "right")
+            }
+        }
+    }
+}
+
 /** Slider name on the left, its value on the right. */
 @Composable
 private fun SliderLabel(name: String, value: String) = Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
@@ -283,6 +305,8 @@ fun SetupCard() {
     fun go(i: Intent) = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     // Android's own permission popup for "Nearby devices" (Galaxy Buds battery + noise control)
     val nearby = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++; BudsLink.start(ctx) }
+    // Android's popup for "Photos and videos" (Edge send opens the photo you drag to the Mac)
+    val media = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
     data class Step(val title: String, val why: String, val done: Boolean, val open: () -> Unit)
     val steps = listOf(
         Step("Show over other apps", "Draws the island on top of any app", Settings.canDrawOverlays(ctx)) {
@@ -293,6 +317,9 @@ fun SetupCard() {
         },
         Step("Earbuds controls", "Nearby devices — battery and noise control for Galaxy Buds", BudsLink.hasPermission(ctx)) {
             if (android.os.Build.VERSION.SDK_INT >= 31) nearby.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+        },
+        Step("Edge send", "Photos and videos — open what you drag off the edge to the Mac", !EdgeSend.enabled(ctx) || EdgeSend.hasPermission(ctx)) {
+            media.launch(EdgeSend.permissions)
         },
         Step("No battery limits", "Keeps Rokaconnect running in the background", pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
             @android.annotation.SuppressLint("BatteryLife")
@@ -364,7 +391,7 @@ private fun fmtTimes(t: Float): String = when {
  * use (it follows the cable — nothing to tap), and one short line under it says how fast that one is.
  */
 @Composable
-fun UsbSection() {
+fun UsbSection(s: AppState) {
     val kind = LinkKind.current()
     val reduce = LocalReduceMotion.current
     Section(label = "Connection") {
@@ -398,6 +425,39 @@ fun UsbSection() {
         androidx.compose.animation.AnimatedContent(line, label = "line") { l ->
             Text(l, color = Palette.muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.fillMaxWidth(),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        Hairline()
+        PairedMacRow(s)                                   // the paired Mac: address, pair again, unpair
+    }
+}
+
+/**
+ * Portal: the effect for files arriving from the Mac — the same choices as the Mac (Portal ring, Rainbow,
+ * Volcano, Paper plane, Fade) or Off. Tapping one picks it and plays it once as a preview.
+ * (Files sent through the screen edge always use the edge portal.)
+ */
+@Composable
+fun PortalSection() {
+    val ctx = LocalContext.current
+    // follows the Mac too: picking an effect there switches it here (and the other way round)
+    val synced = ArrivalFx.picked.value
+    var picked by remember(synced) { mutableStateOf(synced ?: ArrivalFx.style(ctx)) }
+    Section(label = "Portal effect") {
+        Text("How files arrive — the same on your Mac", color = Palette.muted, fontSize = 13.sp)
+        ArrivalFx.styles.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (id, name) ->
+                    val on = picked == id
+                    Box(
+                        Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(14.dp))
+                            .then(if (on) Modifier.background(Palette.gradient) else Modifier.background(Palette.raised))
+                            .pressable { picked = id; ArrivalFx.setStyle(ctx, id); ArrivalFx.show(ctx, null, "Preview", id) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(name, color = if (on) Palette.onAccent else Palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }

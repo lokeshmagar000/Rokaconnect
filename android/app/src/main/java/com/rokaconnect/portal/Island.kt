@@ -92,7 +92,9 @@ object IslandBus {
     /** The service runs while the island is on or the phone should receive in the background. */
     fun sync(c: Context) {
         val i = Intent(c, IslandService::class.java)
-        val need = (enabled(c) && canDraw(c)) || (Link.autoReceive(c) && Link.paired(c))
+        // the island, automatic receive, or edge send (its strip lives in the same service) needs it running
+        val need = (enabled(c) && canDraw(c)) || (Link.autoReceive(c) && Link.paired(c)) ||
+            (EdgeSend.enabled(c) && Link.paired(c) && canDraw(c))
         if (need) runCatching { c.startForegroundService(i) } else c.stopService(i)
     }
 
@@ -312,6 +314,8 @@ class IslandService : Service() {
     private val listener: () -> Unit = { refresh() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var finder: MacFinder
+    private var edge: EdgeSend.Strip? = null
+    private var edgeShown = ""          // the side the strip is on now ("" = not shown)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -327,19 +331,65 @@ class IslandService : Service() {
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
         host = IslandHost(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         finder = MacFinder(this).also { it.start() }
+        // edge send: the invisible strip along the edge facing the Mac (see EdgeSend.kt)
+        edge = EdgeSend.Strip(this, getSystemService(WindowManager::class.java), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
+            Link.client(this, finder.macs.toList())
+        }
         IslandBus.listen(listener)
         refresh()
+        // the live line to the Mac (see watchMac): portal hovers at the Mac's edge, and "new files" right away
+        scope.launch { watchMac() }
         // background receiver: check in with the Mac and save anything it sent to this phone
         scope.launch {
             while (isActive) {
-                var wait = 3_000L
+                var wait = if (UsbLink.active) 1_500L else 3_000L      // on the cable (and charging): check in faster
                 if (Link.autoReceive(this@IslandService)) {
                     val c = Link.client(this@IslandService, finder.macs.toList())
                     if (c != null) try { val (_, files) = c.list(); AutoReceiver.handle(this@IslandService, c, files) } catch (_: Exception) { wait = 6_000L }
                     else wait = 5_000L
                 }
-                delay(wait)
+                kotlinx.coroutines.withTimeoutOrNull(wait) { wake.receive() }   // or sooner, when the Mac says there's something new
             }
+        }
+    }
+
+    /** "Check in now": the Mac pushed "files" over the live line. */
+    private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    /**
+     * The live line: one encrypted connection kept open to the Mac while the screen is on (off → closed, to save
+     * battery). The Mac pushes through it: a file held at its edge (the portal opens here, at the same height),
+     * the drag leaving, and "new files" (fetched at once instead of at the next check-in).
+     */
+    private suspend fun watchMac() {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            val c = if (pm.isInteractive && Link.paired(this)) Link.client(this, finder.macs.toList()) else null
+            if (c == null) { delay(3_000); continue }
+            runCatching {
+                c.watch { e ->
+                    when (e.optString("e")) {
+                        "hover" -> if (EdgeSend.enabled(this)) {
+                            // the Mac sends a small picture of what's held (once per drag): it peeks through this edge
+                            val thumb = e.optString("thumb").takeIf { it.isNotEmpty() }?.let { b ->
+                                runCatching { android.util.Base64.decode(b, android.util.Base64.DEFAULT).let { bytes ->
+                                    // only a small picture: a huge one (say 30 000 px wide) would run the app out of memory
+                                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                                    if (o.outWidth in 1..1024 && o.outHeight in 1..1024) android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
+                                } }.getOrNull()
+                            }
+                            val y = e.optDouble("y", 0.5).takeIf { it.isFinite() } ?: 0.5
+                            EdgePortal.hover(this, y.toFloat(), thumb)
+                        }
+                        "fx" -> ArrivalFx.adopt(this, e.optString("fx"), e.optDouble("at", 0.0).toLong())
+                        "leave" -> EdgePortal.leave(this)
+                        "files" -> wake.trySend(Unit)
+                    }
+                    if (!pm.isInteractive) throw java.io.IOException("screen off")   // let the line go
+                }
+            }
+            delay(2_000)                                       // dropped (Mac quit, Wi-Fi changed…): try again shortly
         }
     }
 
@@ -348,6 +398,7 @@ class IslandService : Service() {
     }
 
     override fun onDestroy() {
+        edge?.hide()
         scope.cancel()
         finder.stop()
         IslandBus.unlisten(listener)
@@ -358,6 +409,10 @@ class IslandService : Service() {
     private fun refresh() {
         val wantIsland = IslandBus.enabled(this) && IslandBus.canDraw(this)
         if (!wantIsland && !(Link.autoReceive(this) && Link.paired(this))) { stopSelf(); return }
+        // the edge strip: on when Edge send is on and the app may draw over other apps. Only touched when that or
+        // the side changes — this runs on every island update, and re-adding the strip would break a drag in progress
+        val wantEdge = if (EdgeSend.enabled(this) && Link.paired(this) && android.provider.Settings.canDrawOverlays(this)) EdgeSend.macSide(this) else ""
+        if (wantEdge != edgeShown) { edge?.hide(); if (wantEdge.isNotEmpty()) edge?.show(); edgeShown = wantEdge }
         // the accessibility service draws the island instead when it's on
         host?.refresh(wantIsland && !IslandAccessibility.running)
     }

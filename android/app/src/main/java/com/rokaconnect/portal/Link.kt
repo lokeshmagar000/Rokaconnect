@@ -201,7 +201,11 @@ object AutoReceiver {
                 val uri = client.download(f, onRate = { r -> TransferLog.rate(id, "Receiving", r) }) { p -> TransferLog.progress(id, p) }
                 markSeen(c, k)
                 TransferLog.done(id, status = "Saved to Downloads/Rokaconnect", uri = uri)
-                TransferLog.flyNow(uri, incoming = true)
+                // sent through the Mac's screen edge: it comes out of the portal on this phone's facing edge
+                // through the Mac's edge: Portal comes out of the edge ring; the other effects fly in from the edge
+                if (f.edge != null && ArrivalFx.style(c) == "portal") EdgePortal.show(c, uri, f.edge, incoming = true, title = "From your Mac", subtitle = f.name)
+                else if (f.edge != null) { EdgePortal.leave(c); ArrivalFx.show(c, uri, f.name, edgeY = f.edge) }
+                else { ArrivalFx.show(c, uri, f.name); TransferLog.flyNow(uri, incoming = true) }   // the chosen arrival effect (Portal)
             } catch (e: Exception) {
                 TransferLog.failed(id, e.message ?: "Couldn't receive")
                 if (e is PortalException && e.message?.contains("stopped offering") == true) markSeen(c, k)

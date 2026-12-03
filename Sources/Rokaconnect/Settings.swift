@@ -41,8 +41,28 @@ final class Settings: ObservableObject {
     @Published var unlockSoundName: String { didSet { Self.d.set(unlockSoundName, forKey: "unlockSoundName") } }
     @Published var outputChange: Bool { didSet { Self.d.set(outputChange, forKey: "outputChange") } }
     @Published var overlayDuration: Double { didSet { Self.d.set(overlayDuration, forKey: "overlayDuration") } }
-    @Published var portalEffects: Bool { didSet { Self.d.set(portalEffects, forKey: "portalEffects") } }
-    @Published var portalStyle: String { didSet { Self.d.set(portalStyle, forKey: "portalStyle2") } }
+    @Published var portalEffects: Bool { didSet { Self.d.set(portalEffects, forKey: "portalEffects"); fxChanged() } }
+    @Published var portalStyle: String { didSet { Self.d.set(portalStyle, forKey: "portalStyle2"); fxChanged() } }
+    /// When the effect was last picked (ms since 1970) — the newer pick wins when the Mac and the phone sync.
+    var fxAt: Double { get { Self.d.double(forKey: "portalStyleAt") } set { Self.d.set(newValue, forKey: "portalStyleAt") } }
+    /// The effect as one word, shared with the phone: portal · rainbow · plane · volcano · classic · off.
+    var fx: String { portalEffects ? portalStyle : "off" }
+    private var syncing = false
+    private func fxChanged() {
+        guard !syncing else { return }
+        fxAt = Date().timeIntervalSince1970 * 1000
+        EdgeWatch.shared.push(["e": "fx", "fx": fx, "at": fxAt])        // the phone switches at once
+    }
+    /// The phone picked an effect: take it if it's newer than ours.
+    func adoptFx(_ value: String, at: Double) {
+        guard at > fxAt else { return }
+        let ok = ["portal", "rainbow", "plane", "volcano", "classic", "off"]
+        guard ok.contains(value) else { return }
+        syncing = true
+        if value == "off" { portalEffects = false } else { portalEffects = true; portalStyle = value }
+        syncing = false
+        fxAt = at
+    }
     @Published var androidShare: Bool { didSet { Self.d.set(androidShare, forKey: "androidShare"); NearbyShare.shared.setEnabled(androidShare) } }
     @Published var autoAcceptShares: Bool { didSet { Self.d.set(autoAcceptShares, forKey: "autoAcceptShares") } }
     /// Keep the Mac and phone clipboards in sync automatically.

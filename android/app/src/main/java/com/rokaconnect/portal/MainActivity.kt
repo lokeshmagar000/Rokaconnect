@@ -320,13 +320,15 @@ fun PortalScreen(s: AppState) {
                 // only when it matters: what happens to files picked while the Mac isn't reachable
                 if (!connected) Text("Not connected — what you pick is sent once your Mac is found.",
                     color = Palette.warn, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp))
+                // grouped by what they're about: transfers · to do · connection · sync · edge send · effects · island
                 if (s.transfers.isNotEmpty()) ActivitySection(s)       // hidden until something was sent or received
-                UsbSection()
                 if (s.macFiles.isNotEmpty()) MacFilesSection(s)
+                SetupCard()                                              // hidden once everything is allowed
+                UsbSection(s)                                            // how it's connected + the paired Mac
                 SyncSection(s)
-                SetupCard()
+                EdgeSendSection()
+                PortalSection()
                 IslandCard(s)
-                ConnectionCard(s)
             }
             AboutCard()
             Spacer(Modifier.height(12.dp))
@@ -485,11 +487,11 @@ fun fieldColors() = OutlinedTextFieldDefaults.colors(
     focusedLabelColor = Palette.coral, unfocusedLabelColor = Palette.muted, focusedContainerColor = Palette.bg, unfocusedContainerColor = Palette.bg,
 )
 
-/** Pairing details, manual address, re-pair and unpair — folded away. */
+/** Pairing details, manual address, re-pair and unpair — folded away (inside the Connection section). */
 @Composable
-fun ConnectionCard(s: AppState) {
+fun PairedMacRow(s: AppState) {
     var host by remember { mutableStateOf(s.manualHost) }
-    Section(label = "Connection") {
+    run {
         // only the last 4 characters: the code is the key to everything sent, so it never shows in full here
         // (anyone glancing at the phone or a screenshot could otherwise pair as you)
         Expandable(RIcons.link, "Paired Mac", "Code ••••-••••-" + Portal.pretty(s.code).takeLast(4)) {

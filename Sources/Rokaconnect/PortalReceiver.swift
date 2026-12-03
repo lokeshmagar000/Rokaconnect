@@ -79,6 +79,7 @@ final class PortalReceiver: ObservableObject {
                 guard ReplayGuard.shared.firstUse(first.prefix(12)) else { throw PortalError.rejected }
                 if hdr.kind == "list" || hdr.kind == "get" { try await Self.serveOutbox(hdr, conn, key, watch); return }
                 if hdr.kind == "clipget" { try await Self.serveClipboard(hdr, conn, key); return }
+                if hdr.kind == "watch" { try await Self.serveWatch(hdr, conn, key, watch); return }
                 // a command from the phone island's Devices page ("lock", "awake-on", "awake-off")
                 if hdr.kind == "cmd" {
                     let ok: Bool = await MainActor.run {
@@ -86,6 +87,19 @@ final class PortalReceiver: ObservableObject {
                         case "lock": return (NSApp.delegate as? AppDelegate)?.lockScreen.lockWithAnimation() ?? MacActions.lock()   // lock popup first
                         case "awake-on": KeepAwake.shared.set(true); return true
                         case "awake-off": KeepAwake.shared.set(false); return true
+                        case "edge-leave": EdgeLanding.shared.leave(); return true
+                        // the phone picked an arrival effect ("fx:rainbow:1764720000000"): take it if newer
+                        case let n where n.hasPrefix("fx:"):
+                            let parts = n.split(separator: ":")
+                            if parts.count == 3, let at = Double(parts[2]) { Settings.shared.adoptFx(String(parts[1]), at: at) }
+                            return true
+                        // edge send: a photo is being dragged at the phone's edge ("edge-hover:0.42:right")
+                        case let n where n.hasPrefix("edge-hover:"):
+                            let parts = n.split(separator: ":")
+                            let y = Double(parts.count > 1 ? String(parts[1]) : "") ?? 0.5
+                            EdgeLanding.shared.hover(y: y.isFinite ? y : 0.5,          // "nan" would break the drawing
+                                                     side: parts.count > 2 ? String(parts[2]) : "right", peek: true)
+                            return true
                         default: return false
                         }
                     }
@@ -99,7 +113,9 @@ final class PortalReceiver: ObservableObject {
                     guard hdr.size >= 0, hdr.size <= Safety.freeSpace(at: Self.folder) else {
                         try? await conn.sendFrame(Data("NOSPACE".utf8), key); throw PortalError.rejected
                     }
-                    dest = Self.unique(hdr.name); FileManager.default.createFile(atPath: dest!.path, contents: nil)
+                    // an edge send lands on the Desktop (like it crossed over); everything else in Downloads/Rokaconnect
+                    let into = hdr.edge != nil ? (FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first ?? Self.folder) : Self.folder
+                    dest = Self.unique(hdr.name, in: into); FileManager.default.createFile(atPath: dest!.path, contents: nil)
                     writer = FrameWriter(try FileHandle(forWritingTo: dest!), key: key)
                     // show it on the island while it arrives (↓ and a percentage)
                     let channel: TransferHub.Channel = hdr.platform == "android" ? .android : .iphone
@@ -138,17 +154,21 @@ final class PortalReceiver: ObservableObject {
     /// Reply for get: JSON {name,size} frame, then the file in chunks.
     private static func serveOutbox(_ hdr: PortalHeader, _ conn: NWConnection, _ key: SymmetricKey, _ watch: Watchdog) async throws {
         let phone = hdr.from.isEmpty ? "Phone" : hdr.from
-        let offered: [(id: Int, url: URL, to: String?)] = await MainActor.run {
+        let offered: [(id: Int, url: URL, to: String?, edge: Double?)] = await MainActor.run {
             let hub = TransferHub.shared
-            hub.phoneCheckedIn(phone, platform: hdr.platform ?? "ios", battery: hdr.battery, charging: hdr.charging)
+            hub.phoneCheckedIn(phone, platform: hdr.platform ?? "ios", battery: hdr.battery, charging: hdr.charging, side: hdr.side, fx: hdr.fx, fxAt: hdr.fxAt)
             return hub.outbox.compactMap { u in
                 guard let id = hub.outboxIDs[u] else { return nil }
                 let to = hub.outboxTargets[u]
-                return (to == nil || to == phone) ? (id, u, to) : nil
+                return (to == nil || to == phone) ? (id, u, to, hub.outboxEdge[u]) : nil
             }
         }
         if hdr.kind == "list" {
-            let items = offered.map { ["id": $0.id, "name": $0.url.lastPathComponent, "size": TransferHub.size($0.url), "direct": $0.to != nil] as [String: Any] }
+            let items = offered.map { o -> [String: Any] in
+                var d: [String: Any] = ["id": o.id, "name": o.url.lastPathComponent, "size": TransferHub.size(o.url), "direct": o.to != nil]
+                if let e = o.edge { d["edge"] = e }          // edge send: the phone shows it coming in at this height
+                return d
+            }
             // a clipboard the Mac sent to the phone (menu bar → Send Clipboard to Phone) rides along
             var reply: [String: Any] = ["mac": Host.current().localizedName ?? "Mac", "files": items]
             if let clip = await MainActor.run(body: { TransferHub.shared.takePendingClip() }) { reply["clip"] = clip }
@@ -159,6 +179,9 @@ final class PortalReceiver: ObservableObject {
                 return (p.level, p.charging, KeepAwake.shared.on)
             }
             if let mac { reply["macBattery"] = mac.0; reply["macCharging"] = mac.1; reply["macAwake"] = mac.2 }
+            // the Mac's arrival effect and when it was picked: the phone takes it if it's newer
+            let fx: (String, Double) = await MainActor.run { (Settings.shared.fx, Settings.shared.fxAt) }
+            reply["fx"] = fx.0; reply["fxAt"] = fx.1
             // the USB cable's real speed (Mb/s), so the phone can say "USB 2 cable" or "USB 3 cable"
             if let mbps = AOALink.phoneCableMbps() { reply["cable"] = mbps }
             try await conn.sendFrame(try JSONSerialization.data(withJSONObject: reply), key)
@@ -173,7 +196,7 @@ final class PortalReceiver: ObservableObject {
         try await conn.sendFrame(try JSONSerialization.data(withJSONObject: ["name": file.lastPathComponent, "size": size]), key)
         let channel: TransferHub.Channel = hdr.platform == "android" ? .android : .iphone
         let peer = hdr.from.isEmpty ? channel.rawValue : hdr.from
-        let hid = await MainActor.run { TransferHub.shared.begin(.outgoing, channel, peer: peer, title: file.lastPathComponent, file: file, size: size) }
+        let hid = await MainActor.run { TransferHub.shared.begin(.outgoing, channel, peer: peer, title: file.lastPathComponent, file: file, size: size, animate: item.edge == nil) }
         let started = Date()
         do {
             var shown = 0.0, shownAt = Date.distantPast
@@ -195,10 +218,23 @@ final class PortalReceiver: ObservableObject {
         }
     }
 
+    /// The phone's live line: kept open, a ping every 8 s (so both ends notice a dead line); EdgeWatch pushes the rest.
+    private static func serveWatch(_ hdr: PortalHeader, _ conn: NWConnection, _ key: SymmetricKey, _ watch: Watchdog) async throws {
+        await MainActor.run { TransferHub.shared.phoneCheckedIn(hdr.from.isEmpty ? "Phone" : hdr.from, platform: hdr.platform ?? "ios",
+                                                                battery: hdr.battery, charging: hdr.charging, side: hdr.side, fx: hdr.fx, fxAt: hdr.fxAt) }
+        let id = EdgeWatch.shared.add(conn, key)
+        defer { EdgeWatch.shared.remove(id) }
+        while true {
+            try await conn.sendFrame(Data(#"{"e":"ping"}"#.utf8), key)
+            watch.touch()
+            try await Task.sleep(nanoseconds: 8_000_000_000)
+        }
+    }
+
     /// Phone asks for the Mac's clipboard (island → "From Mac"): reply with the text.
     private static func serveClipboard(_ hdr: PortalHeader, _ conn: NWConnection, _ key: SymmetricKey) async throws {
         let text: String = await MainActor.run {
-            TransferHub.shared.phoneCheckedIn(hdr.from.isEmpty ? "Phone" : hdr.from, platform: hdr.platform ?? "ios", battery: hdr.battery, charging: hdr.charging)
+            TransferHub.shared.phoneCheckedIn(hdr.from.isEmpty ? "Phone" : hdr.from, platform: hdr.platform ?? "ios", battery: hdr.battery, charging: hdr.charging, side: hdr.side, fx: hdr.fx, fxAt: hdr.fxAt)
             let t = Safety.clipboardIsPrivate() ? "" : (NSPasteboard.general.string(forType: .string) ?? "")   // never hand out passwords
             let id = TransferHub.shared.begin(.outgoing, hdr.platform == "android" ? .android : .iphone, peer: hdr.from.isEmpty ? "Phone" : hdr.from, title: "Clipboard")
             TransferHub.shared.update(id) { $0.state = .done; $0.progress = 1 }
@@ -207,12 +243,19 @@ final class PortalReceiver: ObservableObject {
         try await conn.sendFrame(Data(String(text.prefix(1_000_000)).utf8), key)
     }
 
-    private static func unique(_ name: String) -> URL {
-        let safe = (name as NSString).lastPathComponent.isEmpty ? "file" : (name as NSString).lastPathComponent
-        var url = folder.appendingPathComponent(safe); var i = 1
+    private static func unique(_ name: String, in dir: URL = folder) -> URL {
+        // only a plain name: no folders, no control characters, not hidden (a leading "."), not too long
+        var clean = String((name as NSString).lastPathComponent.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+        while clean.hasPrefix(".") { clean.removeFirst() }
+        if clean.utf8.count > 200 {
+            let ext = (clean as NSString).pathExtension.prefix(12)
+            clean = String((clean as NSString).deletingPathExtension.prefix(150)) + (ext.isEmpty ? "" : "." + ext)
+        }
+        let safe = clean.trimmingCharacters(in: .whitespaces).isEmpty ? "file" : clean
+        var url = dir.appendingPathComponent(safe); var i = 1
         let base = (safe as NSString).deletingPathExtension, ext = (safe as NSString).pathExtension
         while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(i)" : "\(base) \(i).\(ext)"); i += 1
+            url = dir.appendingPathComponent(ext.isEmpty ? "\(base) \(i)" : "\(base) \(i).\(ext)"); i += 1
         }
         return url
     }
@@ -231,6 +274,18 @@ final class PortalReceiver: ObservableObject {
         }
         // a manual send also must not bounce back to the phone
         if file == nil { TransferHub.shared.lastFromPhone = String(decoding: text, as: UTF8.self) }
+        // edge send: the photo slides in from the screen edge instead of the portal
+        if let edge = h.edge, let file {
+            if let transfer { TransferHub.shared.finish(transfer, files: [file], land: false) }
+            lastReceived = file.lastPathComponent
+            // the chosen effect (synced with the phone): Portal comes out of the edge ring; the others fly in from the edge
+            if Settings.shared.fx == "portal" { EdgeLanding.shared.arrive(file, y: edge, side: h.side ?? "right") }
+            else {
+                EdgeLanding.shared.leave()
+                landing.land(file: file, style: Self.landingStyle(""), label: "On your Desktop", from: h.from, edge: (h.side ?? "right", edge))
+            }
+            return
+        }
         if let transfer, let file { TransferHub.shared.finish(transfer, files: [file]) }     // the hub plays the arrival animation
         else {
             TransferHub.shared.recordReceived(h.platform == "android" ? .android : .iphone,
@@ -473,7 +528,7 @@ final class PortalLanding {
                             y: min(max(sc.frame.maxY - mouse.y, 200), sc.frame.height - 160))
         let end = CGPoint(x: sc.frame.width / 2, y: 14)
         let ctrl = CGPoint(x: (start.x + end.x) / 2, y: max(start.y, 260) + 40)
-        thumbnail(file) { img in
+        Self.thumbnail(file) { img in
             DispatchQueue.main.async {
                 self.panel?.orderOut(nil)
                 let p = NSPanel(contentRect: sc.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -487,15 +542,24 @@ final class PortalLanding {
             }
         }
     }
-    func land(file: URL?, style: String, label: String, from: String) {
+    /// [edge]: the file came through the screen edge (the phone's side, at the phone's height): the effect starts
+    /// just beyond that edge and lands a little inside it, instead of near the pointer.
+    func land(file: URL?, style: String, label: String, from: String, edge: (side: String, y: Double)? = nil) {
         let mouse = NSEvent.mouseLocation
-        let sc = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!
-        let end = CGPoint(x: min(max(mouse.x - sc.frame.minX, 160), sc.frame.width - 160),
+        let sc = edge != nil ? (NSScreen.main ?? NSScreen.screens[0]) : (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!)
+        var end = CGPoint(x: min(max(mouse.x - sc.frame.minX, 160), sc.frame.width - 160),
                           y: min(max(sc.frame.maxY - mouse.y, 160), sc.frame.height - 160))
-        let (start, ctrl): (CGPoint, CGPoint) = style == "fade" ? (end, end) : style == "volcano"
+        var (start, ctrl): (CGPoint, CGPoint) = style == "fade" ? (end, end) : style == "volcano"
             ? (CGPoint(x: end.x, y: sc.frame.height + 120), CGPoint(x: end.x - 120, y: end.y + 200))
             : (CGPoint(x: -120, y: end.y + 160), CGPoint(x: end.x * 0.4, y: end.y - 280))
-        thumbnail(file) { img in
+        if let edge {
+            let right = edge.side != "left"
+            let y = sc.frame.height * (0.12 + 0.76 * min(max(edge.y, 0), 1))           // same height mapping as EdgeLanding
+            end = CGPoint(x: right ? sc.frame.width - 240 : 240, y: y)
+            start = style == "fade" ? end : CGPoint(x: right ? sc.frame.width + 140 : -140, y: y)
+            ctrl = style == "fade" ? end : CGPoint(x: (start.x + end.x) / 2, y: y - (style == "volcano" ? -220 : 200))
+        }
+        Self.thumbnail(file) { img in
             DispatchQueue.main.async {
                 self.panel?.orderOut(nil)
                 let p = NSPanel(contentRect: sc.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -523,7 +587,7 @@ final class PortalLanding {
     /// A small picture for the fly / portal animation. Decides by file type FIRST and never loads a big file:
     /// it used to open every file as an image, so a 50 GB video was read whole into memory on the main thread —
     /// the Mac hung on the spinning cursor and then crashed. Runs off the main thread; `done` may come on any thread.
-    private func thumbnail(_ file: URL?, _ done: @escaping (NSImage) -> Void) {
+    static func thumbnail(_ file: URL?, _ done: @escaping (NSImage) -> Void) {
         guard let file else { done(NSImage(systemSymbolName: "doc.on.clipboard.fill", accessibilityDescription: nil) ?? NSImage()); return }
         DispatchQueue.global(qos: .userInitiated).async {
             let ext = file.pathExtension.lowercased()

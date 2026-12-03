@@ -148,14 +148,15 @@ object TransferLocks {
     }
 }
 
-data class MacFile(val id: Int, val name: String, val size: Long, val direct: Boolean = false)
+/** [edge]: the Mac sent it through its screen edge at this height — the phone shows it coming in at the same height. */
+data class MacFile(val id: Int, val name: String, val size: Long, val direct: Boolean = false, val edge: Float? = null)
 
 /** High-level operations against one Mac. All calls block; run them off the main thread. */
 class PortalClient(private val ctx: Context, private val host: String, private val port: Int, private val key: ByteArray) {
     private object End
     private val END: Any = End
 
-    private fun header(kind: String, name: String, size: Long) = JSONObject().apply {
+    private fun header(kind: String, name: String, size: Long, extra: JSONObject.() -> Unit = {}) = JSONObject().apply {
         put("kind", kind); put("name", name); put("size", size)
         put("transition", "classic"); put("ts", System.currentTimeMillis() / 1000.0)
         put("from", Portal.deviceName(ctx)); put("platform", "android")
@@ -164,6 +165,9 @@ class PortalClient(private val ctx: Context, private val host: String, private v
             val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
             if (pct in 0..100) { put("battery", pct); put("charging", bm.isCharging) }
         }
+        put("side", EdgeSend.macSide(ctx))      // which side of the Mac this phone sits on (for edge send)
+        put("fx", ArrivalFx.style(ctx)); put("fxAt", ArrivalFx.fxAt(ctx).toDouble())   // the arrival effect, newer pick wins
+        extra()
     }.toString().toByteArray(Charsets.UTF_8)
 
     private fun expectOk(conn: PortalConnection) {
@@ -177,16 +181,28 @@ class PortalClient(private val ctx: Context, private val host: String, private v
         val j = JSONObject(String(conn.recvFrame(), Charsets.UTF_8))
         val arr = j.optJSONArray("files")
         val files = (0 until (arr?.length() ?: 0)).map {
-            val f = arr!!.getJSONObject(it); MacFile(f.getInt("id"), f.getString("name"), f.getLong("size"), f.optBoolean("direct", false))
+            val f = arr!!.getJSONObject(it); MacFile(f.getInt("id"), f.getString("name"), f.getLong("size"), f.optBoolean("direct", false),
+                if (f.has("edge")) f.getDouble("edge").toFloat() else null)
         }
         // a clipboard the Mac sent to this phone (menu bar → Send Clipboard to Phone)
         j.optString("clip").takeIf { it.isNotEmpty() && Link.autoClip(ctx) }?.let { ClipSync.applyFromMac(ctx, it, quiet = true) }
         // the Mac's island asked to ring this phone ("Ring phone")
         if (j.optBoolean("ring", false)) PhoneRinger.start(ctx)
         // the Mac's battery and Keep-awake state, for the island's Devices page
+        if (j.has("fx")) ArrivalFx.adopt(ctx, j.optString("fx"), j.optDouble("fxAt", 0.0).toLong())   // picked on the Mac
         MacState.setCable(j.optInt("cable", 0))      // the USB cable's real speed (Mb/s), 0 = not on a cable
         if (j.has("macBattery")) MacState.update(j.optInt("macBattery", -1), j.optBoolean("macCharging"), j.optBoolean("macAwake"), j.optString("mac", "Mac"))
         j.optString("mac", "Mac") to files
+    }
+
+    /**
+     * The live line: stays connected and hands every message the Mac pushes to [onEvent] — "hover" (a file is held
+     * at the Mac's edge, with its height), "leave", "files" (something new to fetch) and "ping" (every few seconds,
+     * so a dead line is noticed). Returns when the line drops; the caller reconnects.
+     */
+    fun watch(onEvent: (JSONObject) -> Unit) = PortalConnection(host, port, key).use { conn ->
+        conn.sendFrame(header("watch", "", 0))
+        while (true) onEvent(JSONObject(String(conn.recvFrame(), Charsets.UTF_8)))
     }
 
     /** A command for the Mac from the island's Devices page: "lock", "awake-on" or "awake-off". */
@@ -210,10 +226,11 @@ class PortalClient(private val ctx: Context, private val host: String, private v
         expectOk(conn)
     }
 
-    fun sendFile(uri: Uri, onRate: (String) -> Unit = {}, progress: (Float) -> Unit): String = TransferLocks.hold(ctx) {
+    /** [edge]/[side]: an edge send (dragged off the phone's edge at this height) — it lands on the Mac's Desktop. */
+    fun sendFile(uri: Uri, edge: Float? = null, side: String? = null, onRate: (String) -> Unit = {}, progress: (Float) -> Unit): String = TransferLocks.hold(ctx) {
         val (name, size) = describe(uri)
         PortalConnection(host, port, key).use { conn ->
-            conn.sendFrame(header("file", name, size))
+            conn.sendFrame(header("file", name, size) { if (edge != null) { put("edge", edge.toDouble()); put("side", side ?: "right") } })
             // a second thread reads and encrypts the next pieces while this one sends — disk, crypto and Wi-Fi all work at once
             val queue = java.util.concurrent.ArrayBlockingQueue<Any>(6)
             val reader = kotlin.concurrent.thread(name = "portal-read") {
@@ -283,6 +300,7 @@ class PortalClient(private val ctx: Context, private val host: String, private v
                     while (got < size && failure == null) {
                         val body = conn.recvSealed()
                         got += body.size - 28
+                        if (got > size) throw PortalException("The Mac sent more than it said")   // never write past the size
                         queue.put(body)
                         progress(if (size > 0) got.toFloat() / size else 1f); speed.tick(got)
                     }
