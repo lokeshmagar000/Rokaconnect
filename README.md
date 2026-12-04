@@ -26,7 +26,7 @@
   straight to the phone, no device to pick. While you hold, a soft rainbow glow lights up both edges and the item
   peeks through on the other screen at the same height. Works the other way too (see below).
 - **Arrival effects.** Portal, Rainbow, Paper plane, Volcano, Classic or Off — pick one on either device and the other follows.
-- **Pause, resume and cancel** a file arriving from the phone, right at the top of the open island (and in Settings → Recent transfers).
+- **Pause, resume and cancel** a file going to or coming from the phone, right at the top of the open island (and in Settings → Recent transfers).
 - **USB cable mode.** Plug in your Android phone and transfers go through the cable automatically.
   It is about 2× faster than Wi-Fi even on a USB 2.0 cable, and faster still on a USB 3 cable.
 - **Clipboard sync.** Copy on the Mac, paste on the phone, and the other way round.
@@ -42,7 +42,7 @@
 ### Android app
 - **Send photos and files** to the Mac in one tap, or with Share → Rokaconnect from any app. They are saved in
   the `RokaConnect` folder on the Mac's Desktop.
-- **Pause, resume and cancel** a file while it is being sent, from the phone island, the app's Activity list or the
+- **Pause, resume and cancel** a file while it moves either way, from the phone island, the app's Activity list or the
   Mac's island. If a transfer is cut off (Wi-Fi lost, app closed), sending the same file again continues where it stopped.
 - **Edge send.** Drag a photo off the phone's edge (from Samsung Gallery or any app that lets you drag) and it
   comes into the Mac through its screen edge and lands in the `RokaConnect` folder on the Desktop.
@@ -86,10 +86,10 @@ With the **Portal** effect, the spinning portal ring opens at the edge instead o
 
 ## Pause, resume and cancel
 
-While a file goes from the phone to the Mac, open either island (or the app's Activity list) to pause ⏸, resume ▶
-or cancel ✕ it. A button on one device works on both. If the transfer is cut off — Wi-Fi lost, app closed, phone
-asleep — just send the same file again: the Mac remembers which pieces already arrived and only the rest travels.
-Cancel deletes what had arrived on the Mac.
+While a file moves between the phone and the Mac — either way — open either island (or the app's Activity list) to
+pause ⏸, resume ▶ or cancel ✕ it. A button on one device works on both. If the transfer is cut off — Wi-Fi lost,
+app closed, phone asleep — only the missing part travels next time: send the same file again from the phone, or let
+the phone continue a file from the Mac by itself once the Mac answers again. Cancel deletes what had arrived.
 
 <p align="center">
   <img src="docs/mac-island-pause.png" width="430" alt="A paused file at the top of the Mac's open island">
