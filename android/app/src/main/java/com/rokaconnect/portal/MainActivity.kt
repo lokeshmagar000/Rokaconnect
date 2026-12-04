@@ -230,14 +230,11 @@ class AppState(val ctx: Context) {
         } catch (e: Exception) { TransferLog.failed(id, e.message ?: "Failed") }
     }
 
+    /** Save one file the Mac offers: its own transfer, with Pause / Resume / Cancel (see Xfers). */
     suspend fun download(f: MacFile) {
-        val c = client() ?: return
-        val id = TransferLog.start(f.name, incoming = true, status = "Saving…")
-        try {
-            val uri = withContext(Dispatchers.IO) { c.download(f, onRate = { r -> TransferLog.rate(id, "Saving", r) }) { p -> TransferLog.progress(id, p) } }
-            TransferLog.done(id, status = "Saved to Downloads/Rokaconnect", uri = uri)
-            TransferLog.flyNow(uri, incoming = true)
-        } catch (e: Exception) { TransferLog.failed(id, e.message ?: "Failed") }
+        if (client() == null) return
+        Xfers.enqueueDownload(ctx, "save:${f.id}:${f.name}:${f.size}", f, "Saved to Downloads/Rokaconnect", client = { client() },
+            onDone = { uri -> TransferLog.flyNow(uri, incoming = true) })
     }
 
     fun open(uri: Uri) {

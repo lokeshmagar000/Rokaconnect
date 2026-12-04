@@ -17,6 +17,8 @@ struct PortalHeader: Codable {
     var tid: String? = nil
     var lane: Int? = nil
     var lanes: Int? = nil
+    /// "get" from a phone that already has the first `offset` bytes of the file (a paused or cut-off download): send the rest.
+    var offset: Int64? = nil
     var battery: Int? = nil       // the phone's battery % (sent with every check-in, for the Devices widget)
     var charging: Bool? = nil
     /// Edge send: the phone pushed this file off its edge at this height (0 top … 1 bottom); nil = a normal send.

@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import SwiftUI
+import Network
 
 /// Portal hub: one place for everything sent or received with the Rokaconnect phone app and Android Quick Share.
 final class TransferHub: ObservableObject {
@@ -176,9 +177,52 @@ final class TransferHub: ObservableObject {
     var stripTransfer: Transfer? { transfers.first { $0.tid != nil && ($0.state == .active || $0.state == .waiting || $0.state == .paused) } }
 
     func transfer(_ id: UUID) -> Transfer? { transfers.first { $0.id == id } }
-    func pause(_ id: UUID) { if let tid = transfer(id)?.tid { RecvSessions.shared.pause(tid, byPhone: false) } }
-    func resume(_ id: UUID) { if let tid = transfer(id)?.tid { RecvSessions.shared.resume(tid) } }
-    func cancel(_ id: UUID) { if let tid = transfer(id)?.tid { RecvSessions.shared.cancel(tid, byPhone: false) } }
+    // Pause / Resume / Cancel from the island or Settings: a file coming in goes to RecvSessions, one going out to the phone below
+    func pause(_ id: UUID) { control(id, "pause") }
+    func resume(_ id: UUID) { control(id, "resume") }
+    func cancel(_ id: UUID) { control(id, "cancel") }
+    private func control(_ id: UUID, _ op: String) {
+        guard let t = transfer(id), let tid = t.tid else { return }
+        if t.direction == .outgoing { outgoingOp(tid, op, byPhone: false); return }
+        switch op {
+        case "pause": RecvSessions.shared.pause(tid, byPhone: false)
+        case "resume": RecvSessions.shared.resume(tid)
+        default: RecvSessions.shared.cancel(tid, byPhone: false)
+        }
+    }
+
+    // MARK: files going to the phone (pause / resume / cancel)
+    //
+    // The phone downloads a file it was sent ("get"). Each such download has a tid ("o" + its outbox number) that both sides
+    // use for Pause / Resume / Cancel. Pausing just closes the connection: the phone keeps what it has, and when it asks again
+    // it says how much it already has ("offset"), so only the rest is sent.
+
+    /// The live connection and the file of each download in progress, by tid (main thread only).
+    var outConns: [String: NWConnection] = [:]
+    var outFiles: [String: URL] = [:]
+    static func isOutgoingTid(_ s: String) -> Bool { s.count >= 2 && s.count <= 20 && s.hasPrefix("o") && s.dropFirst().allSatisfy(\.isNumber) }
+
+    /// The latest record of the download with this tid (a resumed download keeps using its first record).
+    func outgoing(_ tid: String) -> Transfer? { transfers.first { $0.direction == .outgoing && $0.tid == tid } }
+
+    /// `byPhone`: the phone pressed the button (it already knows), else the Mac did and the phone is told over its live line.
+    func outgoingOp(_ tid: String, _ op: String, byPhone: Bool) {
+        let t = outgoing(tid)
+        switch op {
+        case "pause":
+            outConns.removeValue(forKey: tid)?.cancel()
+            if let t { update(t.id) { $0.state = .paused; $0.note = byPhone ? "Paused on phone" : "Paused" } }
+        case "resume":
+            if let t, t.state == .paused { update(t.id) { $0.state = .waiting; $0.note = "Waiting for phone…" } }
+        case "cancel":
+            outConns.removeValue(forKey: tid)?.cancel()
+            if let t { finish(t.id, error: byPhone ? "Cancelled on phone" : "Cancelled") }
+            // a direct send is not offered again (otherwise the phone would fetch it on its next check-in)
+            if let u = outFiles.removeValue(forKey: tid), outboxTargets[u] != nil { removeFromOutbox(u) }
+        default: return
+        }
+        if !byPhone { EdgeWatch.shared.push(["e": "xfer", "op": op, "tid": tid]) }
+    }
 
     // MARK: records (always call on main)
 

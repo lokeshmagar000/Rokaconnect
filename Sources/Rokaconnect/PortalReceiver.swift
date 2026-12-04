@@ -92,8 +92,15 @@ final class PortalReceiver: ObservableObject {
                         case "awake-off": KeepAwake.shared.set(false); return true
                         case "edge-leave": EdgeLanding.shared.leave(); return true
                         // the phone's island / app paused or cancelled a file it is sending ("xfer-pause:<tid>")
-                        case let n where n.hasPrefix("xfer-pause:"): RecvSessions.shared.pause(String(n.dropFirst(11)), byPhone: true); return true
-                        case let n where n.hasPrefix("xfer-cancel:"): RecvSessions.shared.cancel(String(n.dropFirst(12)), byPhone: true); return true
+                        // ("o12" = a file the Mac is sending to the phone; anything else = a file coming in from it)
+                        case let n where n.hasPrefix("xfer-pause:"):
+                            let tid = String(n.dropFirst(11))
+                            if TransferHub.isOutgoingTid(tid) { TransferHub.shared.outgoingOp(tid, "pause", byPhone: true) } else { RecvSessions.shared.pause(tid, byPhone: true) }
+                            return true
+                        case let n where n.hasPrefix("xfer-cancel:"):
+                            let tid = String(n.dropFirst(12))
+                            if TransferHub.isOutgoingTid(tid) { TransferHub.shared.outgoingOp(tid, "cancel", byPhone: true) } else { RecvSessions.shared.cancel(tid, byPhone: true) }
+                            return true
                         // the phone picked an arrival effect ("fx:rainbow:1764720000000"): take it if newer
                         case let n where n.hasPrefix("fx:"):
                             let parts = n.split(separator: ":")
@@ -265,27 +272,62 @@ final class PortalReceiver: ObservableObject {
         }
         defer { try? fh.close() }
         let file = item.url, size = TransferHub.size(file)
-        try await conn.sendFrame(try JSONSerialization.data(withJSONObject: ["name": file.lastPathComponent, "size": size]), key)
+        // the phone already has the start of it (paused or cut off before): send only the rest
+        var start = max(0, hdr.offset ?? 0)
+        if start > size { start = 0 }
+        if start > 0 { do { try fh.seek(toOffset: UInt64(start)) } catch { start = 0; try? fh.seek(toOffset: 0) } }
+        let tid = "o\(item.id)"
+        try await conn.sendFrame(try JSONSerialization.data(withJSONObject: ["name": file.lastPathComponent, "size": size, "offset": start, "tid": tid]), key)
         let channel: TransferHub.Channel = hdr.platform == "android" ? .android : .iphone
         let peer = hdr.from.isEmpty ? channel.rawValue : hdr.from
-        let hid = await MainActor.run { TransferHub.shared.begin(.outgoing, channel, peer: peer, title: file.lastPathComponent, file: file, size: size, animate: item.edge == nil) }
+        // only the Android app can pause and resume (it sends "offset"); a resumed download wakes its earlier record up
+        let controllable = hdr.platform == "android"
+        let hid: UUID = await MainActor.run {
+            let hub = TransferHub.shared
+            if controllable {
+                hub.outConns[tid] = conn; hub.outFiles[tid] = file
+                if let t = hub.outgoing(tid), t.state == .paused || t.state == .waiting || t.state == .active {
+                    hub.update(t.id) { $0.state = .active; $0.note = "" }
+                    return t.id
+                }
+            }
+            return hub.begin(.outgoing, channel, peer: peer, title: file.lastPathComponent, file: file, size: size,
+                             animate: item.edge == nil && start == 0, tid: controllable ? tid : nil)
+        }
         let started = Date()
         do {
             var shown = 0.0, shownAt = Date.distantPast
             try await conn.streamFile(fh, key: key) { sent in
                 watch.touch()
-                let p = size > 0 ? Double(sent) / Double(size) : 1
-                if p - shown >= 0.01 || p >= 1 || Date().timeIntervalSince(shownAt) > 0.5 { shown = p; shownAt = Date(); DispatchQueue.main.async { TransferHub.shared.progress(hid, p) } }
+                let p = size > 0 ? Double(start + sent) / Double(size) : 1
+                if p - shown >= 0.01 || p >= 1 || Date().timeIntervalSince(shownAt) > 0.5 {
+                    shown = p; shownAt = Date()
+                    // speed of this run only (a resumed one starts part-way, so the percentage can't tell it)
+                    let secs = Date().timeIntervalSince(started)
+                    let rate: Double? = secs > 0.4 ? Double(sent) / 1_048_576 / secs : nil
+                    DispatchQueue.main.async {
+                        guard TransferHub.shared.transfer(hid)?.state == .active || TransferHub.shared.transfer(hid)?.state == .waiting else { return }
+                        TransferHub.shared.progress(hid, p, rate: rate)
+                    }
+                }
             }
             _ = try? await conn.recvFrame(key)   // phone's "OK"
-            let secs = Date().timeIntervalSince(started), mb = Double(size) / 1_048_576
+            let secs = Date().timeIntervalSince(started), mb = Double(size - start) / 1_048_576
             transferLog.notice("sent \(file.lastPathComponent, privacy: .public) \(mb, format: .fixed(precision: 1)) MB in \(secs, format: .fixed(precision: 2)) s = \(mb / max(secs, 0.001), format: .fixed(precision: 1)) MB/s")
             await MainActor.run {
-                TransferHub.shared.update(hid) { $0.state = .done; $0.progress = 1 }
+                TransferHub.shared.outConns[tid] = nil; TransferHub.shared.outFiles[tid] = nil
+                TransferHub.shared.update(hid) { $0.state = .done; $0.progress = 1; $0.note = "" }
                 if item.to != nil { TransferHub.shared.removeFromOutbox(file) }   // direct sends are delivered once
             }
         } catch {
-            await MainActor.run { TransferHub.shared.finish(hid, error: "Download interrupted") }
+            await MainActor.run {
+                let hub = TransferHub.shared
+                if hub.outConns[tid] === conn { hub.outConns[tid] = nil }
+                guard let t = hub.transfer(hid), t.state == .active || t.state == .waiting else { return }   // paused / cancelled on purpose
+                // the Android app keeps what arrived and continues later; others start over
+                if controllable { hub.update(hid) { $0.state = .paused; $0.note = "Interrupted" } }
+                else { hub.finish(hid, error: "Download interrupted") }
+            }
             throw error
         }
     }

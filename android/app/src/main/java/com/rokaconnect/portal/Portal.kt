@@ -176,6 +176,23 @@ object TransferLocks {
 /** [edge]: the Mac sent it through its screen edge at this height — the phone shows it coming in at the same height. */
 data class MacFile(val id: Int, val name: String, val size: Long, val direct: Boolean = false, val edge: Float? = null)
 
+/**
+ * Half-downloaded files from the Mac (paused or cut off), by name and size → the hidden file in Downloads/Rokaconnect.
+ * The next download of the same file continues it. Android removes hidden files left alone for a week by itself.
+ */
+object DlPartials {
+    private fun prefs(c: Context) = c.getSharedPreferences("partials", Context.MODE_PRIVATE)
+    private fun key(name: String, size: Long) = "$size|$name"
+    fun get(c: Context, name: String, size: Long): Uri? = prefs(c).getString(key(name, size), null)?.let(Uri::parse)
+    fun remember(c: Context, name: String, size: Long, uri: Uri) { prefs(c).edit().putString(key(name, size), uri.toString()).apply() }
+    fun forget(c: Context, name: String, size: Long) { prefs(c).edit().remove(key(name, size)).apply() }
+    /** Cancel: the piece goes too. */
+    fun discard(c: Context, name: String, size: Long) {
+        get(c, name, size)?.let { u -> runCatching { c.contentResolver.delete(u, null, null) } }
+        forget(c, name, size)
+    }
+}
+
 /** High-level operations against one Mac. All calls block; run them off the main thread. */
 class PortalClient(private val ctx: Context, private val host: String, private val port: Int, private val key: ByteArray) {
     private object End
@@ -447,55 +464,92 @@ class PortalClient(private val ctx: Context, private val host: String, private v
         }
     }
 
-    /** Downloads one item into Downloads/Rokaconnect and returns its content URI. */
-    fun download(file: MacFile, onRate: (String) -> Unit = {}, progress: (Float) -> Unit): Uri = TransferLocks.hold(ctx) { PortalConnection(host, port, key).use { conn ->
-        conn.sendFrame(header("get", file.id.toString(), 0))
-        val meta = JSONObject(String(conn.recvFrame(), Charsets.UTF_8))
-        if (meta.has("error")) throw PortalException("The Mac stopped offering this file")
-        val name = meta.getString("name"); val size = meta.getLong("size")
-        // a file bigger than the phone's free space would only fail at the very end (after maybe 50 GB): stop now
-        val free = runCatching { android.os.StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrDefault(Long.MAX_VALUE)
-        if (size > free - 512L * 1024 * 1024) throw PortalException("Not enough space on this phone")
+    /**
+     * Downloads one item into Downloads/Rokaconnect and returns its content URI.
+     *
+     * Pause / resume: what arrived is kept as a hidden ("pending") file in Downloads/Rokaconnect and remembered in
+     * [DlPartials]. The next try tells the Mac how much is already here ("offset") and the Mac sends only the rest.
+     * [ctl] pauses or cancels it from outside (the island, the app or the Mac): it closes the connection.
+     */
+    fun download(file: MacFile, ctl: XferControl = XferControl(), onRate: (String) -> Unit = {}, progress: (Float) -> Unit): Uri = TransferLocks.hold(ctx) {
         val resolver = ctx.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Rokaconnect")
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw PortalException("Can't save to Downloads")
+        // a piece of this very file from an earlier try?
+        var partial: Uri? = DlPartials.get(ctx, file.name, file.size)
+        var have = partial?.let { u -> runCatching { resolver.openFileDescriptor(u, "r")?.use { it.statSize } }.getOrNull() } ?: -1L
+        if (partial != null && (have < 0 || have > file.size)) { runCatching { resolver.delete(partial!!, null, null) }; DlPartials.forget(ctx, file.name, file.size); partial = null; have = 0 }
+        if (partial == null) have = 0
+        if (ctl.stopped) throw ctl.stopException()
+        val conn = PortalConnection(host, port, key).also { ctl.add(it) }
+        var uri: Uri? = null
+        var keep = false            // keep what arrived (paused / cut off), or delete it (failed for good)
+        var got = 0L
         try {
-            (resolver.openOutputStream(uri) ?: throw PortalException("Can't save to Downloads")).use { out ->
-                // a second thread decrypts and saves while the next pieces keep arriving
-                val queue = java.util.concurrent.ArrayBlockingQueue<Any>(6)
-                var failure: Throwable? = null
-                val writer = kotlin.concurrent.thread(name = "portal-write") {
-                    try {
-                        val c = Cipher.getInstance("AES/GCM/NoPadding"); val k = SecretKeySpec(key, "AES")
-                        while (true) { val item = queue.take(); if (item !is ByteArray) break; out.write(PortalConnection.open(c, k, item)) }
-                    } catch (e: Throwable) { failure = e }
-                }
-                val speed = Speedometer(onRate)
-                var got = 0L
-                try {
-                    while (got < size && failure == null) {
-                        val body = conn.recvSealed()
-                        got += body.size - 28
-                        if (got > size) throw PortalException("The Mac sent more than it said")   // never write past the size
-                        queue.put(body)
-                        progress(if (size > 0) got.toFloat() / size else 1f); speed.tick(got)
+            conn.sendFrame(header("get", file.id.toString(), 0) { if (have > 0) put("offset", have) })
+            val meta = JSONObject(String(conn.recvFrame(), Charsets.UTF_8))
+            if (meta.has("error")) throw PortalException("The Mac stopped offering this file")
+            val name = meta.getString("name"); val size = meta.getLong("size")
+            // an older Mac doesn't know "offset" (it starts from 0) — then start over too
+            val start = if (have > 0 && meta.optLong("offset", 0L) == have && size == file.size) have else 0L
+            ctl.tid = meta.optString("tid", "")
+            // a file bigger than the phone's free space would only fail at the very end (after maybe 50 GB): stop now
+            val free = runCatching { android.os.StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrDefault(Long.MAX_VALUE)
+            if (size - start > free - 512L * 1024 * 1024) throw PortalException("Not enough space on this phone")
+            uri = partial ?: resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Rokaconnect")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }) ?: throw PortalException("Can't save to Downloads")
+            DlPartials.remember(ctx, file.name, file.size, uri!!)
+            keep = meta.has("offset")                       // only a Mac that can resume makes a piece worth keeping
+            (resolver.openFileDescriptor(uri!!, "rw") ?: throw PortalException("Can't save to Downloads")).use { pfd ->
+                java.io.FileOutputStream(pfd.fileDescriptor).channel.use { ch ->
+                    ch.truncate(start); ch.position(start)
+                    // a second thread decrypts and saves while the next pieces keep arriving
+                    val queue = java.util.concurrent.ArrayBlockingQueue<Any>(6)
+                    var failure: Throwable? = null
+                    val writer = kotlin.concurrent.thread(name = "portal-write") {
+                        try {
+                            val c = Cipher.getInstance("AES/GCM/NoPadding"); val k = SecretKeySpec(key, "AES")
+                            while (true) {
+                                val item = queue.take(); if (item !is ByteArray) break
+                                val bb = java.nio.ByteBuffer.wrap(PortalConnection.open(c, k, item))
+                                while (bb.hasRemaining()) ch.write(bb)
+                            }
+                        } catch (e: Throwable) { failure = e }
                     }
-                } finally { queue.put(END); writer.join() }
-                failure?.let { throw it }
-                speed.finish(ctx, got)
+                    val speed = Speedometer(onRate)
+                    got = start
+                    try {
+                        progress(if (size > 0) got.toFloat() / size else 1f)
+                        while (got < size && failure == null) {
+                            val body = conn.recvSealed()
+                            got += body.size - 28
+                            if (got > size) throw PortalException("The Mac sent more than it said")   // never write past the size
+                            queue.put(body)
+                            progress(if (size > 0) got.toFloat() / size else 1f); speed.tick(got - start)
+                        }
+                    } finally { queue.put(END); writer.join() }
+                    failure?.let { throw it }
+                    speed.finish(ctx, got - start)
+                }
             }
             conn.sendFrame("OK".toByteArray())
-            values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            uri
+            resolver.update(uri!!, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            DlPartials.forget(ctx, file.name, file.size)
+            uri!!
         } catch (e: Exception) {
-            resolver.delete(uri, null, null); throw e
-        }
-    } }
+            val stopped = ctl.stopped
+            when {
+                // cancelled: what arrived goes
+                ctl.state == XferControl.CANCELLED -> { uri?.let { u -> runCatching { resolver.delete(u, null, null) } }; DlPartials.discard(ctx, file.name, file.size) }
+                // a Mac that can't resume: a piece would be no use
+                uri != null && !keep -> { runCatching { resolver.delete(uri!!, null, null) }; DlPartials.forget(ctx, file.name, file.size) }
+                // paused or cut off (or it failed before anything new arrived): the piece stays for next time
+            }
+            if (stopped) throw ctl.stopException()
+            throw e
+        } finally { conn.close() }
+    }
 
     private fun describe(uri: Uri): Pair<String, Long> {
         var name = "file"; var size = -1L
