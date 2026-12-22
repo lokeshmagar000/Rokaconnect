@@ -1,8 +1,6 @@
 import SwiftUI
 import AppKit
 
-/// Which page the open island shows when music is playing.
-enum IslandPage { case music, devices }
 
 /// The island's "Your devices" widget: battery rings for this Mac, the phone and the earbuds,
 /// plus quick actions (Lock Mac, Ring phone, Send files, Keep awake).
@@ -190,33 +188,3 @@ struct PressScale: ButtonStyle {
     }
 }
 
-/// Two small tabs sitting in the island's "ears" left and right of the notch: Music · Devices.
-struct IslandTabs: View {
-    @Binding var page: IslandPage
-    let notchWidth: CGFloat
-    let notchHeight: CGFloat
-    var body: some View {
-        HStack(spacing: 0) {
-            tab("Music", "music.note", .music).frame(maxWidth: .infinity)
-            Color.clear.frame(width: notchWidth)
-            tab("Devices", "circle.circle", .devices).frame(maxWidth: .infinity)
-        }
-        .frame(height: notchHeight)
-    }
-    func tab(_ title: String, _ icon: String, _ p: IslandPage) -> some View {
-        let on = page == p
-        return Button { withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { page = p } } label: {
-            HStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 9.5, weight: .bold))
-                Text(title).font(.system(size: 11, weight: .semibold))
-            }
-            .padding(.horizontal, 9).padding(.vertical, 4)
-            .foregroundStyle(on ? Brand.onAccent : .white.opacity(0.8))
-            // dark glass behind the unpicked tab, so it stays readable on bright artwork
-            .background(Capsule().fill(on ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.black.opacity(0.4))))
-            .overlay(Capsule().stroke(Color.white.opacity(on ? 0 : 0.12), lineWidth: 1))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(PressScale())
-    }
-}

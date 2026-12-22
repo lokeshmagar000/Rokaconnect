@@ -111,7 +111,7 @@ object ArrivalPortal {
         val centerY = dm.heightPixels * 0.24f; val landY = dm.heightPixels * 0.42f
         val ring = PortalRingView(ctx).apply { scaleX = 0.001f; scaleY = 0.001f; alpha = 0f }
         root.addView(ring, android.widget.FrameLayout.LayoutParams(ringSize, ringSize, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = (centerY - ringSize / 2).toInt() })
-        val card = EdgePortal.card(ctx, thumb, title = label, subtitle = "", dp = ::dp).apply { alpha = 0f }
+        val card = FxCard.card(ctx, thumb, title = label, subtitle = "", dp = ::dp).apply { alpha = 0f }
         root.addView(card, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = (centerY - dp(90f)).toInt() })
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
@@ -170,14 +170,13 @@ object ArrivalFx {
     /** For the Portal section on screen (updates when the Mac changes it). */
     val picked = androidx.compose.runtime.mutableStateOf<String?>(null)
 
-    /** [edgeY]: the file came through the screen edge at this height — the effect starts beyond that edge. */
-    fun show(ctx: Context, uri: Uri?, label: String, style: String = style(ctx), edgeY: Float? = null) {
-        if (style != "off" && style == "portal" && edgeY == null) { ArrivalPortal.show(ctx, uri, label); return }
+    fun show(ctx: Context, uri: Uri?, label: String, style: String = style(ctx)) {
+        if (style != "off" && style == "portal") { ArrivalPortal.show(ctx, uri, label); return }
         if (!android.provider.Settings.canDrawOverlays(ctx)) return
         val app = ctx.applicationContext
         thread(name = "fx-thumb") {
             val thumb = uri?.let { u -> runCatching { app.contentResolver.loadThumbnail(u, android.util.Size(360, 360), null) }.getOrNull() }
-            Handler(Looper.getMainLooper()).post { runCatching { Flight.play(app, if (style == "off") "fade" else style, thumb, label, edgeY) } }
+            Handler(Looper.getMainLooper()).post { runCatching { Flight.play(app, if (style == "off") "fade" else style, thumb, label) } }
         }
     }
 }
@@ -189,23 +188,16 @@ object ArrivalFx {
  * Same curves and timing as the Mac: 1.2 s flight, rests, fades out at 3.2 s.
  */
 private object Flight {
-    fun play(ctx: Context, style: String, thumb: Bitmap?, label: String, edgeY: Float? = null) {
+    fun play(ctx: Context, style: String, thumb: Bitmap?, label: String) {
         val wm = ctx.getSystemService(WindowManager::class.java)
         val dm = ctx.resources.displayMetrics; val d = dm.density
         fun dp(v: Float) = (v * d).toInt()
         val w = dm.widthPixels.toFloat(); val h = dm.heightPixels.toFloat()
-        var end = android.graphics.PointF(w / 2, h * 0.42f)
-        var (start, ctrl) = when (style) {
+        val end = android.graphics.PointF(w / 2, h * 0.42f)
+        val (start, ctrl) = when (style) {
             "fade" -> end to end
             "volcano" -> android.graphics.PointF(end.x, h + 120 * d) to android.graphics.PointF(end.x - 120 * d, end.y + 200 * d)
             else -> android.graphics.PointF(-120 * d, end.y + 160 * d) to android.graphics.PointF(end.x * 0.4f, end.y - 280 * d)
-        }
-        if (edgeY != null) {               // through the edge that faces the Mac, at the height it crossed
-            val left = EdgeSend.macSide(ctx) != "left"
-            val y = (h * edgeY).coerceIn(140 * d, h - 140 * d)
-            end = android.graphics.PointF(if (left) 150 * d else w - 150 * d, y)
-            start = if (style == "fade") end else android.graphics.PointF(if (left) -140 * d else w + 140 * d, y)
-            ctrl = if (style == "fade") end else android.graphics.PointF((start.x + end.x) / 2, y + (if (style == "volcano") 220 else -200) * d)
         }
         fun pt(u: Float): android.graphics.PointF {
             val a = (1 - u) * (1 - u); val b = 2 * (1 - u) * u; val c = u * u
@@ -245,7 +237,7 @@ private object Flight {
             }
         }
         root.addView(fx, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
-        val card = EdgePortal.card(ctx, thumb, title = label, subtitle = "", dp = { v -> (v * d).toInt() }).apply { alpha = 0f }
+        val card = FxCard.card(ctx, thumb, title = label, subtitle = "", dp = { v -> (v * d).toInt() }).apply { alpha = 0f }
         root.addView(card, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
         wm.addView(root, WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT))

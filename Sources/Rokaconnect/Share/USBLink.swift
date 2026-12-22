@@ -44,6 +44,12 @@ final class USBLink: ObservableObject {
     private func check() {
         if adbPath == nil { adbPath = Self.candidates.first { FileManager.default.isExecutableFile(atPath: $0) } }
         guard let adb = adbPath, !busy else { return }
+        // battery: no Android phone on a USB port → no need to start adb at all (before: every 3 s, always)
+        if !AOALink.shared.androidOnUSB {
+            if !phones.isEmpty { phones = [] }
+            if waitingForApproval { waitingForApproval = false }
+            return
+        }
         busy = true
         queue.async { [weak self] in
             guard let self else { return }

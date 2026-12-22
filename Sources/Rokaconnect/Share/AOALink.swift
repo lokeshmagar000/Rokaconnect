@@ -72,14 +72,20 @@ final class AOALink: ObservableObject {
     /// charging on this Mac isn't turned into an accessory with nothing to talk to).
     private var knowsAndroidPhone: Bool { UserDefaults.standard.bool(forKey: "knowsAndroidPhone") }
 
+    /// An Android phone (or our accessory) is on a USB port right now — USBLink only runs adb then (battery).
+    private(set) var androidOnUSB = false
+
     private func scan() {
         var it: io_iterator_t = 0
+        var android = false
+        defer { androidOnUSB = android }
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &it) == KERN_SUCCESS else { return }
         defer { IOObjectRelease(it) }
         while case let svc = IOIteratorNext(it), svc != 0 {
             defer { IOObjectRelease(svc) }
             let vid = Self.intProp(svc, "idVendor"), pid = Self.intProp(svc, "idProduct")
             var entry: UInt64 = 0; IORegistryEntryGetRegistryEntryID(svc, &entry)
+            if Self.androidVendors.contains(vid) { android = true }
             if vid == 0x18D1, (0x2D00...0x2D05).contains(pid) {
                 // already an accessory → open the link (once)
                 if session == nil {

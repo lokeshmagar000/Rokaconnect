@@ -19,8 +19,8 @@ android {
         applicationId = "com.rokaconnect.portal"
         minSdk = 29
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.4.1"
+        versionCode = 25
+        versionName = "1.5.0"
     }
     signingConfigs {
         if (signing.getProperty("storeFile") != null) create("release") {
@@ -32,7 +32,11 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // shrinks the app from ~25 MB to a few MB: unused library code and resources are left out
+            // (smaller download, less memory, faster start)
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }

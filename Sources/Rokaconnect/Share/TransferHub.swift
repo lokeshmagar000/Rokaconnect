@@ -113,6 +113,7 @@ final class TransferHub: ObservableObject {
             guard Settings.shared.autoClipboard, !Safety.clipboardIsPrivate(pb), let text = pb.string(forType: .string), !text.isEmpty,
                   text != self.lastFromPhone, text.utf8.count <= 1_000_000 else { return }
             self.pendingClip = (text, Date())          // no history entry: automatic copies stay quiet
+            EdgeWatch.shared.push(["e": "files"])    // the phone checks in at once (it only checks in slowly by itself now)
         }
     }
 
@@ -146,7 +147,7 @@ final class TransferHub: ObservableObject {
 
     /// Island → Devices → "Ring phone": the phone rings loudly on its next check-in (a few seconds; instantly-ish by cable).
     @Published private(set) var ringRequested: Set<String> = []
-    func ring(_ phone: AppPeer) { ringRequested.insert(phone.name) }
+    func ring(_ phone: AppPeer) { ringRequested.insert(phone.name); EdgeWatch.shared.push(["e": "files"]) }   // phone checks in now
     /// Called when that phone checks in: true once, then the request is cleared.
     func takeRing(_ phone: String) -> Bool { ringRequested.remove(phone) != nil }
 

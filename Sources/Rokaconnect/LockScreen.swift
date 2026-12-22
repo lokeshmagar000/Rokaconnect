@@ -28,7 +28,6 @@ final class LockIslandModel: ObservableObject {
 struct LockIslandView: View {
     let notchWidth: CGFloat, notchHeight: CGFloat
     @ObservedObject var model: LockIslandModel
-    @ObservedObject var music: NowPlaying
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -223,7 +222,6 @@ struct LockHUDView: View {
 /// Watches unlock and plays the picked popup in the notch; also plays it before Rokaconnect locks the Mac.
 final class LockScreenController {
     enum Kind { case lock, unlock }
-    private let music: NowPlaying
     /// Notch size, and a way to hide the normal island while the animation plays.
     var notch: () -> (width: CGFloat, height: CGFloat) = { (180, 32) }
     var setMainIslandHidden: (Bool) -> Void = { _ in }
@@ -231,8 +229,7 @@ final class LockScreenController {
     private let model = LockIslandModel()
     private let hud = LockHUDModel()
 
-    init(music: NowPlaying, lyrics: LyricsStore, airpods: AirPods) {
-        self.music = music
+    init() {
         let c = DistributedNotificationCenter.default()
         c.addObserver(self, selector: #selector(unlocked), name: .init("com.apple.screenIsUnlocked"), object: nil)
         LockSounds.prepare(Settings.shared.lockSoundName); LockSounds.prepare(Settings.shared.unlockSoundName)
@@ -287,7 +284,7 @@ final class LockScreenController {
                      (1.05, { self.hud.phase = .done; atDone?() }), (2.2, { self.hud.phase = .end })]
         } else {
             model.mainWidth = mainIslandWidth(); model.locking = kind == .lock; model.phase = .start
-            p.contentView = NSHostingView(rootView: LockIslandView(notchWidth: w, notchHeight: h, model: model, music: music))
+            p.contentView = NSHostingView(rootView: LockIslandView(notchWidth: w, notchHeight: h, model: model))
             let first: LockIslandModel.Phase = kind == .lock ? .unlocked : .locked
             let second: LockIslandModel.Phase = kind == .lock ? .locked : .unlocked
             steps = [(0.1, { self.model.phase = first }), (0.55, { self.model.phase = second; atDone?() }), (1.55, { self.model.phase = .end })]

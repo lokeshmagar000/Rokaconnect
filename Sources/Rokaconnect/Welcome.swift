@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import CoreLocation
 import IOBluetooth
 
 /// The "hello" card that drops out of the notch on first launch.
@@ -30,23 +29,19 @@ struct WelcomeCard: View {
 }
 
 /// One-minute setup: asks for each permission in turn, then gets out of the way.
-final class SetupModel: NSObject, ObservableObject, CLLocationManagerDelegate {
+final class SetupModel: NSObject, ObservableObject {
     @Published var step = 0
-    private let lm = CLLocationManager()
 
     struct Step { let icon: String; let title: String; let detail: String; let action: String }
     let steps: [Step] = [
-        Step(icon: "music.note", title: "Music", detail: "Let Rokaconnect see what's playing in Music and Spotify. macOS asks once per app, the first time it's playing.", action: "Continue"),
-        Step(icon: "cloud.sun.fill", title: "Weather", detail: "Your approximate location shows the weather in the island and on the lock screen.", action: "Allow Location"),
         Step(icon: "earbuds", title: "Headphones", detail: "Bluetooth access shows AirPods and Galaxy Buds battery, and lets you change Buds noise control.", action: "Allow Bluetooth"),
         Step(icon: "checkmark.circle.fill", title: "You're all set", detail: "Move your pointer to the notch any time. Everything else lives in Settings, in the menu bar.", action: "Done"),
     ]
 
     func next(close: () -> Void) {
         switch step {
-        case 1: lm.delegate = self; lm.requestWhenInUseAuthorization()
-        case 2: _ = IOBluetoothDevice.pairedDevices()          // triggers the Bluetooth prompt
-        case 3: UserDefaults.standard.set(true, forKey: "onboarded"); close(); return
+        case 0: _ = IOBluetoothDevice.pairedDevices()          // triggers the Bluetooth prompt
+        case 1: UserDefaults.standard.set(true, forKey: "onboarded"); close(); return
         default: break
         }
         step += 1

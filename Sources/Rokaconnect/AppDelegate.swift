@@ -12,48 +12,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var panel: IslandPanel!
     var statusItem: NSStatusItem!
     var settingsWindow: NSWindow?
-    let music = NowPlaying()
     let power = Power()
     let airpods = AirPods()
-    let weather = Weather()
-    let output = OutputWatcher()
     lazy var buds = GalaxyBuds(airpods: airpods)
     let corners = Corners()
     let portal = PortalReceiver()
     lazy var lockScreen: LockScreenController = {
-        let c = LockScreenController(music: music, lyrics: lyrics, airpods: airpods)
+        let c = LockScreenController()
         c.notch = { [weak self] in (self?.island.notchWidth ?? 180, self?.island.notchHeight ?? 32) }
         c.setMainIslandHidden = { [weak self] hide in hide ? self?.panel.orderOut(nil) : self?.panel.orderFrontRegardless() }
-        // the normal island's current width: just the notch, or wider when music/transfer is showing beside it
+        // the normal island's current width: just the notch, or wider when a transfer is showing beside it
         c.mainIslandWidth = { [weak self] in
             guard let self else { return 200 }
-            let busy = self.music.track?.playing == true || TransferHub.shared.active != nil
+            let busy = TransferHub.shared.active != nil
             return self.island.notchWidth + 2 * IslandMetrics.ear + (busy ? 2 * IslandMetrics.compactSide : 0)
         }
         return c
     }()
     var cancel: Any?
-    lazy var lyrics = LyricsStore(music: music)
-
-    func applicationWillTerminate(_ n: Notification) { music.stop() }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildPanel()
         _ = lockScreen
         _ = buds
+        ScreenState.start()         // background checks pause while the screens sleep
         portal.start()
         USBLink.shared.start()      // USB cable mode: links plugged-in phones through the cable (needs adb)
         AOALink.shared.start()      // USB cable mode without USB debugging (Android Open Accessory)
         TransferHub.shared.startClipboardWatch()   // automatic Mac → phone clipboard
-        _ = EQManager.shared        // start the equalizer at launch (it used to wait until Settings → Media was opened)
         if Settings.shared.androidShare { NearbyShare.shared.start() }
         #if DEBUG   // test aids that send files or skip Quick Share's consent: never in the build people install
         if UserDefaults.standard.bool(forKey: "debugShareSelfTest") { NearbyShare.shared.selfTest() }
-        #endif
-        #if DEBUG   // diagnostics for test builds only: report what the EQ hears
-        if UserDefaults.standard.bool(forKey: "debugEQPeak") {
-            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in NSLog("[EQ] peak %.5f status %@", EQManager.peak, EQManager.shared.status); EQManager.peak = 0 }
-        }
         #endif
         #if DEBUG   // test aids: offer / send a file to the phone at launch
         if let p = UserDefaults.standard.string(forKey: "debugOutbox") { TransferHub.shared.addToOutbox([URL(fileURLWithPath: p)]) }
@@ -89,13 +78,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let m = NSMenu()
         hideItem = m.addItem(withTitle: "Hide", action: #selector(toggleHidden), keyEquivalent: "")
         hideItem.target = self
-        let srcItem = m.addItem(withTitle: "Source", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        for src in MediaSource.allCases {
-            let it = sub.addItem(withTitle: src.rawValue, action: #selector(pickSource(_:)), keyEquivalent: "")
-            it.target = self; it.representedObject = src.rawValue
-        }
-        srcItem.submenu = sub
         m.delegate = self
         m.addItem(.separator())
         m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
@@ -119,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.ignoresMouseEvents = true          // let clicks reach the menu bar until the island is open
         panel.appearance = NSAppearance(named: .darkAqua)   // keep the glass dark so white text stays readable
-        let host = NSHostingView(rootView: IslandView(state: state, music: music, power: power, lyrics: lyrics, airpods: airpods, weather: weather, output: output, buds: buds))
+        let host = NSHostingView(rootView: IslandView(state: state, power: power, airpods: airpods, buds: buds))
         panel.contentView = host
         reposition()
         panel.orderFrontRegardless()
@@ -213,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if s.expanded && islandPinned { collapseWork?.cancel(); collapseWork = nil; return }
         if s.expanded {
             let w = IslandMetrics.expandedWidth(notch: s.notchWidth) + 2 * IslandMetrics.ear + 40
-            let h = IslandMetrics.expandedHeight(hasTrack: music.track != nil, devices: music.track == nil || s.page == .devices, notch: s.notchHeight, buds: buds.name != nil, strip: TransferHub.shared.stripTransfer != nil) + 24
+            let h = IslandMetrics.expandedHeight(notch: s.notchHeight, buds: buds.name != nil, strip: TransferHub.shared.stripTransfer != nil) + 24
             if hit(width: w, height: h) { collapseWork?.cancel(); collapseWork = nil }
             else if collapseWork == nil {
                 let work = DispatchWorkItem { [weak self] in
@@ -228,8 +210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         } else if click || Date().timeIntervalSince(lastToggle) > 0.35 {
             let over = hit(width: s.notchWidth + 40, height: s.notchHeight + 4)
-            // nothing to show (no music, no transfer)? hovering only bounces the island — it doesn't open (click still does)
-            let hasContent = music.track != nil || TransferHub.shared.active != nil || TransferHub.shared.justFinished != nil
+            // nothing to show (no transfer)? hovering only bounces the island — it doesn't open (click still does)
+            let hasContent = TransferHub.shared.active != nil || TransferHub.shared.justFinished != nil
             if over && !click && !hasContent {
                 if !hoverBounced { hoverBounced = true; s.bump += 1
                     if Settings.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default) } }
@@ -277,17 +259,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if panel.isVisible { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
     }
 
-    @objc func pickSource(_ item: NSMenuItem) {
-        if let raw = item.representedObject as? String, let src = MediaSource(rawValue: raw) { Settings.shared.source = src }
-    }
-
     func menuNeedsUpdate(_ menu: NSMenu) {
         hideItem.title = panel.isVisible ? "Hide" : "Show"
-        menu.items.first(where: { $0.submenu != nil })?.submenu?.items.forEach {
-            $0.state = ($0.representedObject as? String) == Settings.shared.source.rawValue ? .on : .off
-            $0.title = ($0.representedObject as? String) ?? $0.title
-        }
-        if let src = menu.items.first(where: { $0.submenu != nil }) { src.title = "Source: \(Settings.shared.source.rawValue)" }
     }
 
     /// Rounded screen corners on/off. Rebuilt only when the setting or the screen really changes.
@@ -304,7 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !screenLocked else { return }               // screen changes during lock are redone at unlock
         defer { applyCorners() }
         guard let screen = NSScreen.main else { return }
-        let w: CGFloat = 520, h: CGFloat = 340       // room for the tallest open island (music player)
+        let w: CGFloat = 520, h: CGFloat = 340       // room for the tallest open island (Devices with earbuds + a transfer)
         panel.setFrame(NSRect(x: screen.frame.midX - w/2, y: screen.frame.maxY - h, width: w, height: h), display: true)
     }
 

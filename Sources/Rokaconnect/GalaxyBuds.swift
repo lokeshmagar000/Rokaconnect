@@ -16,7 +16,8 @@ final class GalaxyBuds: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDele
     init(airpods: AirPods) {
         self.airpods = airpods
         super.init()
-        timer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in self?.tick() }
+        // every 15 s while no Buds are linked, never while the screens are asleep (battery)
+        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in if !ScreenState.asleep { self?.tick() } }
         tick()
     }
 
@@ -30,15 +31,8 @@ final class GalaxyBuds: NSObject, ObservableObject, IOBluetoothRFCOMMChannelDele
 
     /// Connected Buds per macOS's own device list (IOBluetooth's isConnected() proved unreliable here).
     private static func connectedBudsAddress() -> String? {
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
-        p.arguments = ["SPBluetoothDataType", "-json"]
-        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
-        guard (try? p.run()) != nil else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let top = (j["SPBluetoothDataType"] as? [[String: Any]])?.first,
-              let list = top["device_connected"] as? [[String: Any]] else { return nil }
-        for e in list { for (name, v) in e where name.localizedCaseInsensitiveContains("buds") {
+        // the same list AirPods just read (one system_profiler run for both)
+        for e in BluetoothList.connected() { for (name, v) in e where name.localizedCaseInsensitiveContains("buds") {
             if let a = (v as? [String: Any])?["device_address"] as? String { return a }
         } }
         return nil

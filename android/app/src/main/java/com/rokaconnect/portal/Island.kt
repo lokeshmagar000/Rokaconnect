@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.flow.first
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -94,9 +95,8 @@ object IslandBus {
     /** The service runs while the island is on or the phone should receive in the background. */
     fun sync(c: Context) {
         val i = Intent(c, IslandService::class.java)
-        // the island, automatic receive, or edge send (its strip lives in the same service) needs it running
-        val need = (enabled(c) && canDraw(c)) || (Link.autoReceive(c) && Link.paired(c)) ||
-            (EdgeSend.enabled(c) && Link.paired(c) && canDraw(c))
+        // the island or automatic receive needs it running
+        val need = (enabled(c) && canDraw(c)) || (Link.autoReceive(c) && Link.paired(c))
         if (need) runCatching { c.startForegroundService(i) } else c.stopService(i)
     }
 
@@ -233,12 +233,10 @@ class IslandHost(private val ctx: Context, private val type: Int) {
         val touch = View(ctx)
         touch.setOnTouchListener { _, e ->
             val lp = touch.layoutParams as WindowManager.LayoutParams
-            // while open, this layer covers the whole screen: a tap outside the card closes the island
-            if (model.expanded && e.actionMasked == android.view.MotionEvent.ACTION_DOWN && !cardRect().contains(e.rawX, e.rawY)) {
-                model.expanded = false; outsideTap = true
-                return@setOnTouchListener true
-            }
-            if (outsideTap) { if (e.actionMasked == android.view.MotionEvent.ACTION_UP || e.actionMasked == android.view.MotionEvent.ACTION_CANCEL) outsideTap = false; return@setOnTouchListener true }
+            // a tap anywhere outside the card closes the island. Android tells us with ACTION_OUTSIDE; the tap itself
+            // still reaches the app underneath. (Before, an invisible window covered the WHOLE screen while the island
+            // was open — if anything went wrong it swallowed every touch and the phone looked frozen.)
+            if (e.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) { if (model.expanded) model.expanded = false; return@setOnTouchListener true }
             val ev = android.view.MotionEvent.obtain(e)
             ev.offsetLocation((lp.x - winX).toFloat(), (lp.y - winY).toFloat())
             draw.dispatchTouchEvent(ev)
@@ -253,8 +251,6 @@ class IslandHost(private val ctx: Context, private val type: Int) {
         }
     }
 
-    private var outsideTap = false
-
     /** Where the pill / popup / card is on screen right now (target size), in pixels. */
     private fun cardRect(): android.graphics.RectF {
         val g = model.geo
@@ -265,17 +261,14 @@ class IslandHost(private val ctx: Context, private val type: Int) {
         return android.graphics.RectF(left, top, left + (w + if (split) g.idleH + 6.dp * g.k else 0.dp).value * d, top + h.value * d)
     }
 
-    /** Moves the invisible touch window onto the pill / popup — or over the whole screen while open. */
+    /** Moves the invisible touch window onto the pill / popup / open card. */
     private fun fitTouch() {
         val t = touchView ?: return
         val g = model.geo
         val p = t.layoutParams as WindowManager.LayoutParams
-        if (model.expanded) {
-            p.x = 0; p.y = 0; p.width = WindowManager.LayoutParams.MATCH_PARENT; p.height = WindowManager.LayoutParams.MATCH_PARENT
-        } else {
-            val r = cardRect()
-            p.x = r.left.toInt(); p.y = r.top.toInt(); p.width = r.width().toInt(); p.height = r.height().toInt()
-        }
+        // always exactly the pill / card you see — never more of the screen
+        val r = cardRect()
+        p.x = r.left.toInt(); p.y = r.top.toInt(); p.width = r.width().toInt().coerceAtLeast(1); p.height = r.height().toInt().coerceAtLeast(1)
         // nothing to touch when the idle pill is hidden
         val hidden = shapeOf(model) == IslandShapeKind.COMPACT && liveList(model).isEmpty() && !g.showIdle
         p.flags = if (hidden) p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -316,15 +309,12 @@ class IslandService : Service() {
     private val listener: () -> Unit = { refresh() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var finder: MacFinder
-    private var edge: EdgeSend.Strip? = null
-    private var edgeShown = ""          // the side the strip is on now ("" = not shown)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         UsbLink.start(this)     // background check-ins use the USB cable when it is plugged in
-        BudsLink.start(this)    // earbuds battery + noise control for the island
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("island", "Connection", NotificationManager.IMPORTANCE_MIN))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -333,59 +323,66 @@ class IslandService : Service() {
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
         host = IslandHost(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         finder = MacFinder(this).also { it.start() }
-        // edge send: the invisible strip along the edge facing the Mac (see EdgeSend.kt)
-        edge = EdgeSend.Strip(this, getSystemService(WindowManager::class.java), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
-            Link.client(this, finder.macs.toList())
-        }
         IslandBus.listen(listener)
         refresh()
+        // battery: everything below runs only while the screen is on. With the screen off nothing polls the network,
+        // no Wi-Fi multicast lock is held and the Mac search stops; turning the screen on checks in straight away.
+        registerReceiver(screenWatch, android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
+        })
+        interactive.value = getSystemService(android.os.PowerManager::class.java).isInteractive
+        if (!interactive.value) finder.stop()
         // the live line to the Mac (see watchMac): portal hovers at the Mac's edge, and "new files" right away
         scope.launch { watchMac() }
         // background receiver: check in with the Mac and save anything it sent to this phone
         scope.launch {
             while (isActive) {
-                var wait = if (UsbLink.active) 1_500L else 3_000L      // on the cable (and charging): check in faster
+                interactive.first { it }                                   // screen off: wait here, costs nothing
+                // the live line is up → the Mac says the moment something is new (files, clipboard, Ring phone), so a
+                // slow check-in is enough; without it, every 5 s. On the cable (and charging) a little faster.
+                var wait = when { UsbLink.active -> 1_500L; lineUp -> 30_000L; else -> 5_000L }
                 if (Link.autoReceive(this@IslandService)) {
                     val c = Link.client(this@IslandService, finder.macs.toList())
-                    if (c != null) try { val (_, files) = c.list(); AutoReceiver.handle(this@IslandService, c, files) } catch (_: Exception) { wait = 6_000L }
-                    else wait = 5_000L
+                    if (c != null) try { val (_, files) = c.list(); AutoReceiver.handle(this@IslandService, c, files) } catch (_: Exception) { wait = maxOf(wait, 10_000L) }
+                    else wait = maxOf(wait, 10_000L)
                 }
                 kotlinx.coroutines.withTimeoutOrNull(wait) { wake.receive() }   // or sooner, when the Mac says there's something new
             }
         }
     }
 
+    /** Screen on / off (the phone's own idea of it), so the loops above can sleep while it's off. */
+    private val interactive = kotlinx.coroutines.flow.MutableStateFlow(true)
+    private val screenWatch = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                Intent.ACTION_SCREEN_OFF -> { interactive.value = false; finder.stop() }      // no Mac search in the pocket
+                else -> { interactive.value = true; finder.start(); wake.trySend(Unit) }     // back on: check in at once
+            }
+        }
+    }
+    /** True while the live line to the Mac is connected. */
+    @Volatile private var lineUp = false
+
     /** "Check in now": the Mac pushed "files" over the live line. */
     private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
     /**
      * The live line: one encrypted connection kept open to the Mac while the screen is on (off → closed, to save
-     * battery). The Mac pushes through it: a file held at its edge (the portal opens here, at the same height),
-     * the drag leaving, and "new files" (fetched at once instead of at the next check-in).
+     * battery). The Mac pushes through it: "new files" (also new clipboard / Ring phone — fetched at once instead of
+     * at the next check-in), the arrival effect, and Pause / Cancel of a transfer.
      */
     private suspend fun watchMac() {
         val pm = getSystemService(android.os.PowerManager::class.java)
         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
-            val c = if (pm.isInteractive && Link.paired(this)) Link.client(this, finder.macs.toList()) else null
-            if (c == null) { delay(3_000); continue }
+            interactive.first { it }                                       // screen off: no live line at all
+            val c = if (Link.paired(this)) Link.client(this, finder.macs.toList()) else null
+            if (c == null) { delay(5_000); continue }
             runCatching {
                 c.watch { e ->
+                    lineUp = true
                     when (e.optString("e")) {
-                        "hover" -> if (EdgeSend.enabled(this)) {
-                            // the Mac sends a small picture of what's held (once per drag): it peeks through this edge
-                            val thumb = e.optString("thumb").takeIf { it.isNotEmpty() }?.let { b ->
-                                runCatching { android.util.Base64.decode(b, android.util.Base64.DEFAULT).let { bytes ->
-                                    // only a small picture: a huge one (say 30 000 px wide) would run the app out of memory
-                                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-                                    if (o.outWidth in 1..1024 && o.outHeight in 1..1024) android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
-                                } }.getOrNull()
-                            }
-                            val y = e.optDouble("y", 0.5).takeIf { it.isFinite() } ?: 0.5
-                            EdgePortal.hover(this, y.toFloat(), thumb)
-                        }
                         "fx" -> ArrivalFx.adopt(this, e.optString("fx"), e.optDouble("at", 0.0).toLong())
-                        "leave" -> EdgePortal.leave(this)
                         "files" -> wake.trySend(Unit)
                         // the Mac's island / Settings paused, resumed or cancelled a file this phone is sending
                         "xfer" -> Xfers.onMacOp(this, e.optString("op"), e.optString("tid"))
@@ -393,7 +390,8 @@ class IslandService : Service() {
                     if (!pm.isInteractive) throw java.io.IOException("screen off")   // let the line go
                 }
             }
-            delay(2_000)                                       // dropped (Mac quit, Wi-Fi changed…): try again shortly
+            lineUp = false
+            delay(3_000)                                       // dropped (Mac quit, Wi-Fi changed…): try again shortly
         }
     }
 
@@ -402,7 +400,7 @@ class IslandService : Service() {
     }
 
     override fun onDestroy() {
-        edge?.hide()
+        runCatching { unregisterReceiver(screenWatch) }
         scope.cancel()
         finder.stop()
         IslandBus.unlisten(listener)
@@ -413,10 +411,6 @@ class IslandService : Service() {
     private fun refresh() {
         val wantIsland = IslandBus.enabled(this) && IslandBus.canDraw(this)
         if (!wantIsland && !(Link.autoReceive(this) && Link.paired(this))) { stopSelf(); return }
-        // the edge strip: on when Edge send is on and the app may draw over other apps. Only touched when that or
-        // the side changes — this runs on every island update, and re-adding the strip would break a drag in progress
-        val wantEdge = if (EdgeSend.enabled(this) && Link.paired(this) && android.provider.Settings.canDrawOverlays(this)) EdgeSend.macSide(this) else ""
-        if (wantEdge != edgeShown) { edge?.hide(); if (wantEdge.isNotEmpty()) edge?.show(); edgeShown = wantEdge }
         // the accessibility service draws the island instead when it's on
         host?.refresh(wantIsland && !IslandAccessibility.running)
     }
@@ -427,12 +421,22 @@ class IslandService : Service() {
  * it doesn't read the screen or other apps (no event types are requested).
  */
 class IslandAccessibility : android.accessibilityservice.AccessibilityService() {
-    companion object { @Volatile var running = false }
+    companion object {
+        @Volatile var running = false
+        /** On in Android's settings (the service may still be starting) — so the app doesn't ask while it starts. */
+        fun isOn(c: Context): Boolean = running || runCatching {
+            val list = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+            list.split(':').any { it.equals("${c.packageName}/${IslandAccessibility::class.java.name}", true) || it.equals("${c.packageName}/.IslandAccessibility", true) }
+        }.getOrDefault(false)
+        /** It was on before (so if it's off now, Android switched it off after a Force stop). */
+        fun wasOn(c: Context) = c.getSharedPreferences("island", Context.MODE_PRIVATE).getBoolean("a11yWasOn", false)
+    }
     private var host: IslandHost? = null
     private val listener: () -> Unit = { host?.refresh(IslandBus.enabled(this)) }
 
     override fun onServiceConnected() {
         running = true
+        getSharedPreferences("island", Context.MODE_PRIVATE).edit().putBoolean("a11yWasOn", true).apply()
         host = IslandHost(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
         IslandBus.listen(listener)
         IslandBus.notifyChanged()
@@ -448,13 +452,20 @@ class IslandAccessibility : android.accessibilityservice.AccessibilityService() 
         if (!Link.autoClip(this) || event.packageName == packageName) return
         val words = (event.text.joinToString(" ") + " " + (event.contentDescription ?: "")).trim().lowercase()
         if (words.isEmpty() || words.length > 160) return      // short labels only (buttons, toasts)
+        // Reading the clipboard makes Android show "Rokaconnect pasted from your clipboard". Before, that message
+        // itself counted as a copy (it says "clipboard"), so the app read again, Android said it again… for ever:
+        // a focus grab every second, which froze typing and taps on the whole phone. Now only a real Copy counts,
+        // never a "pasted" message, and at most one read every 3 seconds.
+        if (words.contains("pasted") || words.contains("rokaconnect")) return
+        if (android.os.SystemClock.uptimeMillis() - lastRead < 3_000) return
         val copy = runCatching { android.content.res.Resources.getSystem().getString(android.R.string.copy) }.getOrDefault("Copy").lowercase()
         val isCopy = when (event.eventType) {
             android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED -> words == copy || words == "copy" || words.startsWith("copy ")
-            else -> words.contains("copied") || words.contains("clipboard")
+            else -> words.contains("copied")                               // "Copied to clipboard" toasts
         }
-        if (isCopy) main.postDelayed({ readClipboardBriefly() }, 250)
+        if (isCopy) { lastRead = android.os.SystemClock.uptimeMillis(); main.postDelayed({ readClipboardBriefly() }, 250) }
     }
+    private var lastRead = 0L
 
     private val main = Handler(Looper.getMainLooper())
     private var reader: View? = null

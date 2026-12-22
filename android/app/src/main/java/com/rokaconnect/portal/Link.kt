@@ -167,7 +167,17 @@ object UsbLink {
         started = true
         val app = ctx.applicationContext
         kotlin.concurrent.thread(isDaemon = true, name = "usb-probe") {
+            val pm = app.getSystemService(android.os.PowerManager::class.java)
             while (true) {
+                // battery: no cable (or the screen is off) → nothing to look for, just wait
+                val plugged = runCatching {
+                    app.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                        ?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+                }.getOrDefault(0) != 0
+                if (!AoaLink.active && (!plugged || !pm.isInteractive)) {
+                    if (active) { active = false; main.post { state.value = false } }
+                    Thread.sleep(5_000); continue
+                }
                 // something listening on 127.0.0.1:52341?
                 val open = AoaLink.active || runCatching {
                     java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", Portal.PORT), 300) }; true
@@ -210,10 +220,7 @@ object AutoReceiver {
             Xfers.enqueueDownload(c, k, f, "Saved to Downloads/Rokaconnect", client = { client },
                 onDone = { uri ->
                     markSeen(c, k)
-                    // through the Mac's edge: Portal comes out of the edge ring; the other effects fly in from the edge
-                    if (f.edge != null && ArrivalFx.style(c) == "portal") EdgePortal.show(c, uri, f.edge, incoming = true, title = "From your Mac", subtitle = f.name)
-                    else if (f.edge != null) { EdgePortal.leave(c); ArrivalFx.show(c, uri, f.name, edgeY = f.edge) }
-                    else { ArrivalFx.show(c, uri, f.name); TransferLog.flyNow(uri, incoming = true) }   // the chosen arrival effect (Portal)
+                    ArrivalFx.show(c, uri, f.name); TransferLog.flyNow(uri, incoming = true)    // the chosen arrival effect (Portal)
                 },
                 onGone = { markSeen(c, k) })                                                    // cancelled / no longer offered: not again
         }

@@ -160,13 +160,13 @@ object TransferLocks {
     private var count = 0
     private var wifi: android.net.wifi.WifiManager.WifiLock? = null
     private var cpu: android.os.PowerManager.WakeLock? = null
-    @Synchronized fun <T> hold(ctx: Context, work: () -> T): T {
-        if (count++ == 0) runCatching {
+    fun <T> hold(ctx: Context, work: () -> T): T {
+        synchronized(this) { if (count++ == 0) runCatching {
             val wm = ctx.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
             wifi = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "rokaconnect:transfer").apply { setReferenceCounted(false); acquire() }
             val pm = ctx.applicationContext.getSystemService(android.os.PowerManager::class.java)
             cpu = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "rokaconnect:transfer").apply { setReferenceCounted(false); acquire(30 * 60_000L) }
-        }
+        } }
         try { return work() } finally {
             synchronized(this) { if (--count == 0) { runCatching { wifi?.release(); cpu?.release() }; wifi = null; cpu = null } }
         }
@@ -207,7 +207,6 @@ class PortalClient(private val ctx: Context, private val host: String, private v
             val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
             if (pct in 0..100) { put("battery", pct); put("charging", bm.isCharging) }
         }
-        put("side", EdgeSend.macSide(ctx))      // which side of the Mac this phone sits on (for edge send)
         put("fx", ArrivalFx.style(ctx)); put("fxAt", ArrivalFx.fxAt(ctx).toDouble())   // the arrival effect, newer pick wins
         extra()
     }.toString().toByteArray(Charsets.UTF_8)

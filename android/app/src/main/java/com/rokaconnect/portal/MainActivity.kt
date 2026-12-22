@@ -55,7 +55,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         UsbLink.start(this)     // watch for the USB cable link to the Mac
         AoaLink.startIfAttached(this)   // cable already plugged in as a Rokaconnect accessory (no USB debugging)
-        BudsLink.start(this)            // Galaxy Buds battery + noise control (once "Nearby devices" is allowed)
         // light status/nav icons on the dark glass background
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         state = AppState(applicationContext)
@@ -314,13 +313,12 @@ fun PortalScreen(s: AppState) {
                 // only when it matters: what happens to files picked while the Mac isn't reachable
                 if (!connected) Text("Not connected — what you pick is sent once your Mac is found.",
                     color = Palette.warn, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp))
-                // grouped by what they're about: transfers · to do · connection · sync · edge send · effects · island
+                // grouped by what they're about: transfers · to do · connection · sync · effects · island
                 if (s.transfers.isNotEmpty()) ActivitySection(s)       // hidden until something was sent or received
                 if (s.macFiles.isNotEmpty()) MacFilesSection(s)
                 SetupCard()                                              // hidden once everything is allowed
                 UsbSection(s)                                            // how it's connected + the paired Mac
                 SyncSection(s)
-                EdgeSendSection()
                 PortalSection()
                 IslandCard(s)
             }

@@ -7,11 +7,6 @@ enum IslandTheme: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum MediaSource: String, CaseIterable, Identifiable {
-    case auto = "Auto", spotify = "Spotify", music = "Music"
-    var id: String { rawValue }
-}
-
 final class Settings: ObservableObject {
     static let shared = Settings()
     private static let d = UserDefaults.standard
@@ -22,13 +17,7 @@ final class Settings: ObservableObject {
     @Published var faceID: Bool { didSet { Self.d.set(faceID, forKey: "faceID") } }
     @Published var autoLockMinutes: Double { didSet { Self.d.set(autoLockMinutes, forKey: "autoLock") } }
     @Published var lockScreen: Bool { didSet { Self.d.set(lockScreen, forKey: "lockScreen") } }
-    @Published var mediaPlayer: Bool { didSet { Self.d.set(mediaPlayer, forKey: "mediaPlayer") } }
-    @Published var source: MediaSource { didSet { Self.d.set(source.rawValue, forKey: "source") } }
-    @Published var lyricsOn: Bool { didSet { Self.d.set(lyricsOn, forKey: "lyricsOn") } }
-    @Published var weatherOn: Bool { didSet { Self.d.set(weatherOn, forKey: "weatherOn") } }
-    @Published var fahrenheit: Bool { didSet { Self.d.set(fahrenheit, forKey: "fahrenheit") } }
     @Published var podsAlerts: Bool { didSet { Self.d.set(podsAlerts, forKey: "podsAlerts") } }
-    @Published var liveWaveform: Bool { didSet { Self.d.set(liveWaveform, forKey: "liveWaveform") } }
     @Published var expandOnHover: Bool { didSet { Self.d.set(expandOnHover, forKey: "expandOnHover") } }
     @Published var backgroundBlur: Bool { didSet { Self.d.set(backgroundBlur, forKey: "backgroundBlur") } }
     @Published var lockSound: Bool { didSet { Self.d.set(lockSound, forKey: "lockSound") } }
@@ -39,7 +28,6 @@ final class Settings: ObservableObject {
     /// Which Mac sound plays when the Mac locks / unlocks (a name from /System/Library/Sounds).
     @Published var lockSoundName: String { didSet { Self.d.set(lockSoundName, forKey: "lockSoundName") } }
     @Published var unlockSoundName: String { didSet { Self.d.set(unlockSoundName, forKey: "unlockSoundName") } }
-    @Published var outputChange: Bool { didSet { Self.d.set(outputChange, forKey: "outputChange") } }
     @Published var overlayDuration: Double { didSet { Self.d.set(overlayDuration, forKey: "overlayDuration") } }
     @Published var portalEffects: Bool { didSet { Self.d.set(portalEffects, forKey: "portalEffects"); fxChanged() } }
     @Published var portalStyle: String { didSet { Self.d.set(portalStyle, forKey: "portalStyle2"); fxChanged() } }
@@ -76,22 +64,18 @@ final class Settings: ObservableObject {
         autoLockMinutes = d.object(forKey: "autoLock") as? Double ?? 5
         lockScreen = b("lockScreen", true)
         corners = b("corners", true); showCharging = b("charging", true)
-        mediaPlayer = b("mediaPlayer", true); lyricsOn = b("lyricsOn", true)
-        source = MediaSource(rawValue: d.string(forKey: "source") ?? "") ?? .auto
-        liveWaveform = b("liveWaveform", true); expandOnHover = b("expandOnHover", true); backgroundBlur = b("backgroundBlur", true)
+        expandOnHover = b("expandOnHover", true); backgroundBlur = b("backgroundBlur", true)
         lockSound = b("lockSound", true); unlockSound = b("unlockSound", true)
         soundVolume = d.object(forKey: "soundVolume") as? Double ?? 1
         lockStyle = d.string(forKey: "lockStyle") ?? "faceid"
         lockSoundName = d.string(forKey: "lockSoundName") ?? "Pop"          // the sounds Rokaconnect always used
         unlockSoundName = d.string(forKey: "unlockSoundName") ?? "Tink"
-        outputChange = b("outputChange", true)
         overlayDuration = d.object(forKey: "overlayDuration") as? Double ?? 4
         portalEffects = b("portalEffects", true); portalStyle = d.string(forKey: "portalStyle2") ?? "portal"   // new key: everyone starts on the portal
         androidShare = b("androidShare", true); autoAcceptShares = b("autoAcceptShares", false); autoClipboard = b("autoClipboard", true)   // Quick Share asks before accepting (security)
-        weatherOn = b("weatherOn", true); fahrenheit = b("fahrenheit", false); podsAlerts = b("podsAlerts", true)
+        podsAlerts = b("podsAlerts", true)
     }
 
-    func temperature(_ c: Int) -> String { fahrenheit ? "\(Int((Double(c) * 9 / 5 + 32).rounded()))°" : "\(c)°" }
 }
 
 /// Brand colours — the same warm palette as the app icon and the Android app (Glass.kt → Palette).
@@ -197,19 +181,19 @@ extension Double { func rounded(toPlaces p: Int) -> Double { let m = pow(10, Dou
 // MARK: - Window
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General", media = "Media", portal = "Portal"
-    case sensory = "Sensory", battery = "Battery", weather = "Weather", lockScreen = "Lock Screen", faceID = "Touch ID", accessories = "Accessories"
+    case general = "General", portal = "Portal"
+    case sensory = "Sensory", battery = "Battery", lockScreen = "Lock Screen", faceID = "Touch ID", accessories = "Accessories"
     case about = "About"
     var id: String { rawValue }
     var icon: String {
         switch self {
-        case .general: "gearshape.fill"; case .media: "play.fill"; case .portal: "rectangle.portrait.and.arrow.right.fill"
-        case .sensory: "hand.tap.fill"; case .battery: "bolt.fill"; case .weather: "cloud.sun.fill"
+        case .general: "gearshape.fill"; case .portal: "rectangle.portrait.and.arrow.right.fill"
+        case .sensory: "hand.tap.fill"; case .battery: "bolt.fill"
         case .lockScreen: "lock.fill"; case .faceID: "touchid"; case .accessories: "earbuds"; case .about: "info.circle.fill"
         }
     }
-    static let top: [SettingsPage] = [.general, .media, .portal]
-    static let devices: [SettingsPage] = [.sensory, .battery, .weather, .lockScreen, .faceID, .accessories]
+    static let top: [SettingsPage] = [.general, .portal]
+    static let devices: [SettingsPage] = [.sensory, .battery, .lockScreen, .faceID, .accessories]
 }
 
 struct SettingsView: View {
@@ -298,11 +282,9 @@ struct SettingsView: View {
         let app = NSApp.delegate as! AppDelegate
         switch page {
         case .general: GeneralPage()
-        case .media: MediaPage()
         case .portal: PortalSection(p: app.portal)
         case .sensory: SensoryPage()
         case .battery: BatteryPage()
-        case .weather: WeatherPage()
         case .lockScreen: LockPage()
         case .faceID: TouchIDSection()
         case .accessories: AccessoriesPage(buds: app.buds)
@@ -327,7 +309,6 @@ struct GeneralPage: View {
             ToggleRow(title: "Haptic Touch", on: $s.haptics)
             ToggleRow(title: "Expand on Hover", on: $s.expandOnHover)
             ToggleRow(title: "Background Blur", on: $s.backgroundBlur)
-            ToggleRow(title: "Live Waveform", on: $s.liveWaveform)
         }
         Caption("With Expand on Hover off, click the notch to open the island.")
         Caption("Lock and unlock sounds are in Lock Screen.")
@@ -346,79 +327,6 @@ struct GeneralPage: View {
     }
 }
 
-struct MediaPage: View {
-    @ObservedObject var s = Settings.shared
-    @ObservedObject var eq = EQManager.shared
-    let bands = ["Sub", "Low", "Mid", "Pres", "Air"]
-    var body: some View {
-        Card { ToggleRow(title: "Media Player", on: $s.mediaPlayer) }
-        Card {
-            Text("Source").font(.system(size: 12.5, weight: .medium))
-            HStack(spacing: 0) {
-                ForEach(MediaSource.allCases) { src in
-                    Button { s.source = src } label: {
-                        VStack(spacing: 5) {
-                            Text(src.rawValue).font(.system(size: 10.5, weight: .medium)).opacity(0.7)
-                            sourceIcon(src).frame(width: 30, height: 30)
-                            Circle().fill(.white).frame(width: 4, height: 4).opacity(s.source == src ? 1 : 0)
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 8).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .glass(RoundedRectangle(cornerRadius: 12, style: .continuous), clear: true)
-        }
-        Caption("Auto shows whichever app is playing music. Pick Spotify or Music to only ever show that app.")
-        Card { ToggleRow(title: "Time-synced lyrics", on: $s.lyricsOn) }
-        Card {
-            HStack {
-                Text("EQ").font(.system(size: 12.5, weight: .medium))
-                Spacer()
-                Picker("", selection: Binding(get: { eq.bundleID }, set: { eq.choose($0) })) { ForEach(eq.apps, id: \.id) { Text($0.name).tag($0.id) } }
-                    .labelsHidden().frame(width: 150).controlSize(.small)
-                Toggle("", isOn: Binding(get: { eq.enabled }, set: { eq.setEnabled($0) })).toggleStyle(.switch).labelsHidden().controlSize(.small)
-            }
-        }
-        Caption("macOS shows a purple dot while the EQ is working. That is normal: the sound is only changed and played, never saved or sent.")
-        Card {
-            HStack(spacing: 0) {
-                ForEach(0..<5, id: \.self) { i in
-                    VStack(spacing: 6) {
-                        VSlider(value: Binding(get: { Double(eq.gains[i]) }, set: { eq.setGain(i, Float($0)) })).frame(height: 110)
-                        Text(String(format: "%+.1f", eq.gains[i])).font(.system(size: 9.5).monospacedDigit()).opacity(0.6)
-                        Text(bands[i]).font(.system(size: 10.5, weight: .medium)).opacity(0.8)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-        Card {
-            HStack {
-                Button { eq.applyPreset([0, 0, 0, 0, 0]) } label: { Text("Reset EQ").frame(maxWidth: .infinity) }
-                    .buttonStyle(.plain).foregroundStyle(.blue)
-                Menu("Presets") { ForEach(EQManager.presets, id: \.0) { p in Button(p.0) { eq.applyPreset(p.1) } } }
-                    .menuStyle(.borderlessButton).frame(width: 80)
-            }
-        }
-        Caption(eq.status.isEmpty ? "Shape how your music sounds — tune the lows, mids and presence for each app." : eq.status)
-    }
-
-    @ViewBuilder func sourceIcon(_ s: MediaSource) -> some View {
-        switch s {
-        case .auto: Image(systemName: "sparkles").font(.system(size: 18))
-        case .spotify: appIcon("com.spotify.client", fallback: "music.note")
-        case .music: appIcon("com.apple.Music", fallback: "music.note")
-        }
-    }
-    @ViewBuilder func appIcon(_ id: String, fallback: String) -> some View {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
-        } else { Image(systemName: fallback).font(.system(size: 18)) }
-    }
-}
-
 struct SensoryPage: View {
     @ObservedObject var s = Settings.shared
     var body: some View {
@@ -432,17 +340,6 @@ struct BatteryPage: View {
     var body: some View {
         Card { ToggleRow(title: "Show charging in the island", on: $s.showCharging) }
         Caption("Plug in and the island tells you where you are.")
-    }
-}
-
-struct WeatherPage: View {
-    @ObservedObject var s = Settings.shared
-    var body: some View {
-        Card {
-            ToggleRow(title: "Show weather", on: $s.weatherOn)
-            ToggleRow(title: "Use Fahrenheit", on: $s.fahrenheit)
-        }
-        Caption("Uses your approximate location (rounded to about 1 km) and Open-Meteo.")
     }
 }
 
@@ -545,8 +442,7 @@ struct AccessoriesPage: View {
     @ObservedObject var buds: GalaxyBuds
     var body: some View {
         Card { ToggleRow(title: "Accessory Connect", on: $s.podsAlerts) }
-        Card { ToggleRow(title: "Output Change", on: $s.outputChange) }
-        Caption("Shows battery when AirPods or Galaxy Buds connect, and the new device when your sound output changes.")
+        Caption("Shows battery when AirPods or Galaxy Buds connect.")
         Card {
             SliderRow(title: "Overlay Duration", value: $s.overlayDuration, range: 2...8, step: 1,
                       valueText: "\(Int(s.overlayDuration)) sec", lo: "2", hi: "8")

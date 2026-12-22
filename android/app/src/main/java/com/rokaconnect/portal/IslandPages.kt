@@ -59,8 +59,7 @@ const val OPEN_SCALE = 0.88f
 /** Height of the open card's content (without the camera clearance). */
 fun pageHeight(m: IslandModel): Dp {
     val transfer = if (m.transfer.active) 58.dp else 0.dp
-    val buds = if (BudsLink.name.value != null || BudsLink.problem.value == "permission") 46.dp else 0.dp
-    return transfer + 222.dp + buds
+    return transfer + 222.dp
 }
 
 /** The whole open card: the transfer strip (while something moves), then the Devices page. */
@@ -114,26 +113,15 @@ private fun RoundButton(icon: ImageVector, k: Float, onClick: () -> Unit) {
 private fun DevicesPage(m: IslandModel, ctx: Context, k: Float, onTouch: () -> Unit) {
     val (phoneLevel, phoneCharging) = rememberPhoneBattery(ctx)
     val macLevel = MacState.battery.value
-    val buds = BudsLink.name.value
-    val budsLevel = listOfNotNull(BudsLink.left.value, BudsLink.right.value).minOrNull()
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Your devices", color = Color.White, fontSize = (14 * k).sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         Box(Modifier.size(7.dp).clip(CircleShape).background(if (macLevel >= 0) Palette.good else Color.White.copy(alpha = 0.3f)))
-        Text(if (macLevel >= 0 && buds != null) "  All linked" else if (macLevel >= 0) "  Mac linked" else "  Not linked",
+        Text(if (macLevel >= 0) "  Mac linked" else "  Not linked",
             color = Color.White.copy(alpha = 0.6f), fontSize = (11 * k).sp)
     }
     Row(Modifier.fillMaxWidth()) {
         Ring(macLevel.takeIf { it >= 0 }, MacState.charging.value, RIcons.laptop, "Mac", 0, k, Modifier.weight(1f))
         Ring(phoneLevel, phoneCharging, RIcons.phone, "This phone", 1, k, Modifier.weight(1f))
-        Ring(budsLevel, false, RIcons.buds, if (buds != null) shortBuds(buds) else "Earbuds", 2, k, Modifier.weight(1f))
-    }
-    when {
-        buds != null && BudsLink.problem.value == null -> NoiseSwitch(BudsLink.noise.value, k) { onTouch(); BudsLink.setNoise(it) }
-        BudsLink.problem.value == "permission" -> ActionPill(RIcons.buds, "Allow earbuds controls", false, k, Modifier.fillMaxWidth()) { m.expanded = false; m.onOpen(null) }
-        // Samsung's own earbuds app holds the control channel: its noise control is one tap away in Bluetooth settings
-        buds != null && BudsLink.problem.value == "busy" -> ActionPill(RIcons.buds, "Noise control · Bluetooth settings", false, k, Modifier.fillMaxWidth()) {
-            m.expanded = false; BudsLink.openBluetoothSettings(ctx)
-        }
     }
     // quick actions
     var awake by remember { mutableStateOf(MacState.awake.value) }
@@ -177,27 +165,6 @@ private fun Ring(level: Int?, charging: Boolean, icon: ImageVector, name: String
 
 /** Off · Noise cancelling · Ambient, with the highlight sliding to the picked one. */
 @Composable
-private fun NoiseSwitch(mode: Int?, k: Float, set: (Int) -> Unit) {
-    val labels = listOf("Off", "Noise cancel", "Ambient")
-    var width by remember { mutableIntStateOf(0) }
-    val target = (mode ?: -1)
-    val x by androidx.compose.animation.core.animateFloatAsState(if (target < 0) 0f else target.toFloat(), spring(dampingRatio = 0.8f, stiffness = 500f), label = "noise")
-    Box(Modifier.fillMaxWidth().height(36.dp * k).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).padding(3.dp).onSizeChanged { width = it.width }) {
-        if (target >= 0 && width > 0) {
-            Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((x * width / 3f).toInt(), 0) }
-                .fillMaxHeight().fillMaxWidth(1f / 3f).clip(CircleShape).background(Palette.gradient))
-        }
-        Row(Modifier.fillMaxSize()) {
-            labels.forEachIndexed { i, l ->
-                Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).press { set(i) }, contentAlignment = Alignment.Center) {
-                    Text(l, color = if (mode == i) Palette.onAccent else Color.White.copy(alpha = 0.8f), fontSize = (11.5 * k).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ActionPill(icon: ImageVector, title: String, active: Boolean, k: Float, modifier: Modifier, onClick: () -> Unit) {
     Row(
         modifier.height(36.dp * k).clip(RoundedCornerShape(12.dp))
@@ -236,4 +203,3 @@ private fun rememberPhoneBattery(ctx: Context): Pair<Int?, Boolean> {
 }
 
 /** "Lok Bahadur's Buds2 Pro" → "Buds2 Pro". */
-private fun shortBuds(n: String) = n.substringAfter("'s ").substringAfter("’s ")

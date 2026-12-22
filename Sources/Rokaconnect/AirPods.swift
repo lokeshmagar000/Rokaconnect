@@ -1,5 +1,26 @@
 import Foundation
 
+/// macOS's list of connected Bluetooth devices, shared by AirPods and Galaxy Buds. Reading it starts a whole
+/// process (system_profiler), so it's read once and both use the same answer for a few seconds.
+enum BluetoothList {
+    private static let lock = NSLock()
+    private static var cache: (at: Date, list: [[String: Any]])?
+    static func connected(maxAge: TimeInterval = 5) -> [[String: Any]] {
+        lock.lock(); defer { lock.unlock() }
+        if let c = cache, Date().timeIntervalSince(c.at) < maxAge { return c.list }
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+        p.arguments = ["SPBluetoothDataType", "-json"]
+        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
+        guard (try? p.run()) != nil else { return [] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let list = ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["SPBluetoothDataType"] as? [[String: Any]])?
+            .first?["device_connected"] as? [[String: Any]] ?? []
+        cache = (Date(), list)
+        return list
+    }
+}
+
 struct BTDevice: Equatable { var name: String; var left: Int?; var right: Int?; var caseLevel: Int?; var single: Int? }
 
 final class AirPods: ObservableObject {
@@ -14,20 +35,15 @@ final class AirPods: ObservableObject {
     }
     init() {
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.refresh() }
+        // every 15 s, and not at all while the screens are asleep (battery)
+        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in if !ScreenState.asleep { self?.refresh() } }
     }
     private func pct(_ v: Any?) -> Int? { Int((v as? String)?.replacingOccurrences(of: "%", with: "") ?? "") }
     func refresh() {
         DispatchQueue.global().async {
-            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
-            p.arguments = ["SPBluetoothDataType", "-json"]
-            let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
-            guard (try? p.run()) != nil else { return }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
             var found: BTDevice?
-            if let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let top = (j["SPBluetoothDataType"] as? [[String: Any]])?.first,
-               let list = top["device_connected"] as? [[String: Any]] {
+            do {
+                let list = BluetoothList.connected()
                 for entry in list {
                     for (name, v) in entry {
                         guard let d = v as? [String: Any] else { continue }

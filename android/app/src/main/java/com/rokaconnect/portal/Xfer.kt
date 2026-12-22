@@ -105,7 +105,7 @@ object Xfers {
             job.onGone()
         } catch (e: SecurityException) {
             remove(id)
-            TransferLog.failed(id, "Allow Photos and videos in Rokaconnect → Setup")
+            TransferLog.failed(id, "Android no longer lets Rokaconnect read this file — share it again")
         } catch (e: Exception) {
             val msg = e.message ?: "Failed"
             // it had started (the Mac has a fingerprint of it) → what arrived is kept, and it can be resumed

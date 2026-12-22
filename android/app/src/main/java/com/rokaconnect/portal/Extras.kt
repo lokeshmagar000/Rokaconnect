@@ -256,28 +256,6 @@ fun IslandCard(s: AppState) {
     }
 }
 
-/**
- * Edge send: drag a photo off the phone's edge to the Mac, and files dragged to the Mac's edge come in here
- * (see EdgeSend.kt). Its own section, so it shows even when the island is off (it works without the island).
- */
-@Composable
-fun EdgeSendSection() {
-    val ctx = LocalContext.current
-    var edgeOn by remember { mutableStateOf(EdgeSend.enabled(ctx)) }
-    var macLeft by remember { mutableStateOf(EdgeSend.macSide(ctx) == "left") }
-    Section(label = "Edge send") {
-        SwitchRow(RIcons.up, "Edge send", "Drag a photo off the ${if (macLeft) "right" else "left"} edge to the Mac", edgeOn) {
-            edgeOn = it; EdgeSend.setEnabled(ctx, it); IslandBus.sync(ctx)
-        }
-        if (edgeOn) {
-            Hairline()
-            SwitchRow(RIcons.laptop, "Phone on the Mac's left", "Off: the phone sits on the Mac's right", macLeft) {
-                macLeft = it; EdgeSend.setMacSide(ctx, if (it) "left" else "right")
-            }
-        }
-    }
-}
-
 /** Slider name on the left, its value on the right. */
 @Composable
 private fun SliderLabel(name: String, value: String) = Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
@@ -303,23 +281,18 @@ fun SetupCard() {
     @Suppress("UNUSED_EXPRESSION") tick
     val pm = ctx.getSystemService(android.os.PowerManager::class.java)
     fun go(i: Intent) = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    // Android's own permission popup for "Nearby devices" (Galaxy Buds battery + noise control)
-    val nearby = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++; BudsLink.start(ctx) }
-    // Android's popup for "Photos and videos" (Edge send opens the photo you drag to the Mac)
-    val media = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
     data class Step(val title: String, val why: String, val done: Boolean, val open: () -> Unit)
     val steps = listOf(
         Step("Show over other apps", "Draws the island on top of any app", Settings.canDrawOverlays(ctx)) {
             go(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)))
         },
-        Step("Accessibility", "Tap the island, send what you Copy", IslandAccessibility.running) {
+        // Android itself switches an accessibility service off when its app is force-stopped (a safety rule no app
+        // can change), so say that plainly instead of asking again without a reason
+        Step("Accessibility",
+            if (IslandAccessibility.wasOn(ctx)) "Android turned this off because the app was force-stopped. Turn it on once more; to close the app, just swipe it away instead of Force stop."
+            else "Tap the island, send what you Copy",
+            IslandAccessibility.isOn(ctx)) {
             go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        },
-        Step("Earbuds controls", "Nearby devices — battery and noise control for Galaxy Buds", BudsLink.hasPermission(ctx)) {
-            if (android.os.Build.VERSION.SDK_INT >= 31) nearby.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
-        },
-        Step("Edge send", "Photos and videos — open what you drag off the edge to the Mac", !EdgeSend.enabled(ctx) || EdgeSend.hasPermission(ctx)) {
-            media.launch(EdgeSend.permissions)
         },
         Step("No battery limits", "Keeps Rokaconnect running in the background", pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
             @android.annotation.SuppressLint("BatteryLife")
