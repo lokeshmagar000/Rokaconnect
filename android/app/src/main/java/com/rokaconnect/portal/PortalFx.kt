@@ -115,6 +115,7 @@ object ArrivalPortal {
         root.addView(card, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = (centerY - dp(90f)).toInt() })
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
+        lp.alpha = FX_ALPHA
         wm.addView(root, lp)
         // the 2.2 s timeline, frame by frame (same curves as the Mac)
         fun seg(t: Float, a: Float, b: Float) = ((t - a) / (b - a)).coerceIn(0f, 1f)
@@ -240,7 +241,7 @@ private object Flight {
         val card = FxCard.card(ctx, thumb, title = label, subtitle = "", dp = { v -> (v * d).toInt() }).apply { alpha = 0f }
         root.addView(card, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
         wm.addView(root, WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT))
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply { alpha = FX_ALPHA })
         // the Mac's timing curve (0.2, 0.8, 0.3, 1) over 1.2 s
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 1200; interpolator = android.view.animation.PathInterpolator(0.2f, 0.8f, 0.3f, 1f)
@@ -260,3 +261,9 @@ private object Flight {
         Handler(Looper.getMainLooper()).postDelayed({ root.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) }, 900)
     }
 }
+
+/**
+ * Opacity of the full-screen arrival effects. Android 12+ blocks touches that pass through another app's overlay
+ * unless it is at most 80 % opaque — at 100 % the whole screen ignored your finger while the effect played.
+ */
+const val FX_ALPHA = 0.8f

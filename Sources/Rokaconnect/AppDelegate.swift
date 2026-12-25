@@ -159,7 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shownBeforeLock = panel.isVisible
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) { island.expanded = false }
-        collapseWork?.cancel()
+        panel.ignoresMouseEvents = true               // closed: clicks go through again after the unlock
+        collapseWork?.cancel(); collapseWork = nil
+        EdgeDrop.shared.setDragging(false)
         panel.orderOut(nil)
         corners.hide()
     }
@@ -181,7 +183,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return pb.changeCount != dragBaseline && (pb.types?.contains(.fileURL) ?? false)
     }
 
+    /// Checks the pointer twice a second, but only while the island is open or the edge strip is up. The app only
+    /// hears about mouse moves from the system, and some moves never reach it (tools that move the pointer for you,
+    /// or using just the keyboard) — without this check the open island, or the strip on the right edge, could stay
+    /// and catch clicks that were meant for the app underneath.
+    private var watchdog: Timer?
+    private func updateWatchdog() {
+        let needed = island?.expanded == true || EdgeDrop.shared.dragging
+        if needed, watchdog == nil {
+            watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.mouseMoved() }
+        } else if !needed, let w = watchdog { w.invalidate(); watchdog = nil }
+    }
+
     private func mouseMoved(click: Bool = false, fileDrag: Bool = false) {
+        defer { updateWatchdog() }
         guard !screenLocked, !UserDefaults.standard.bool(forKey: "debugExpanded"), island?.welcome != true,
               let screen = panel.screen ?? NSScreen.main, let s = island else { return }
         let p = NSEvent.mouseLocation, top = screen.frame.maxY, mid = screen.frame.midX
@@ -201,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let work = DispatchWorkItem { [weak self] in
                     guard let self else { return }
                     self.island.expanded = false; self.panel.ignoresMouseEvents = true; self.collapseWork = nil
-                    self.lastToggle = Date()
+                    self.lastToggle = Date(); self.updateWatchdog()
                 }
                 collapseWork = work
                 // never collapse while the open animation is still running
@@ -244,6 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         collapseWork?.cancel(); collapseWork = nil
         island.expanded = true; panel.ignoresMouseEvents = false; lastToggle = Date()
         if !panel.isVisible { panel.orderFrontRegardless() }
+        updateWatchdog()
     }
 
     private func consentChanged(_ asking: Bool) {

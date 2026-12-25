@@ -135,6 +135,8 @@ class IslandHost(private val ctx: Context, private val type: Int) {
     private var owner: OverlayOwner? = null
     private val scope = kotlinx.coroutines.MainScope()
     private var winX = 0; private var winY = 0          // draw window position on screen (px)
+    private var fullH = 0                                // draw window height with room for the tallest open card (px)
+    private var shrinkJob: kotlinx.coroutines.Job? = null
     private val d get() = ctx.resources.displayMetrics.density
     private fun dp(v: Float) = v * d
 
@@ -199,9 +201,10 @@ class IslandHost(private val ctx: Context, private val type: Int) {
             holeW = if (hole != null && IslandBus.nudge(ctx) == 0f) ((hole.width() + dp(8f)) / d).dp else 0.dp,
             expW = (expW / d).dp, textTop = (textTop / d).dp, k = k, showIdle = IslandBus.showIdle(ctx),
         )
+        fullH = (pillTop + maxH + m).toInt()
         drawView?.let { v ->
             val p = v.layoutParams as WindowManager.LayoutParams
-            p.x = winX; p.y = winY; p.width = winW.toInt(); p.height = (pillTop + maxH + m).toInt()
+            p.x = winX; p.y = winY; p.width = winW.toInt(); p.height = if (aboveStatusBar) fullH else drawHeight()
             runCatching { wm.updateViewLayout(v, p) }
         }
     }
@@ -247,7 +250,36 @@ class IslandHost(private val ctx: Context, private val type: Int) {
         wm.addView(touch, overlayParams(touchable = true))
         // keep the touch area matched to what you see
         scope.launch {
-            androidx.compose.runtime.snapshotFlow { targetSize(model) to model.geo }.collect { fitTouch() }
+            androidx.compose.runtime.snapshotFlow { targetSize(model) to model.geo }.collect { fitTouch(); fitDraw() }
+        }
+    }
+
+    /**
+     * Plain app overlay only (Accessibility off): the draw window is only as tall as what is shown. Android 12+
+     * blocks touches that pass through another app's overlay, so a window as big as the open card made the top half
+     * of the screen ignore your finger — the phone looked frozen. (Above the status bar, with Accessibility on,
+     * Android trusts the window and lets touches through, so it stays full size.)
+     */
+    private fun drawHeight(): Int {
+        val g = model.geo
+        // + a little room for the bounce and the glow around the pill
+        val h = ((g.pillTop + targetSize(model).second + g.margin + 12.dp).value * d).toInt()
+        return h.coerceIn(1, fullH.coerceAtLeast(1))
+    }
+
+    private fun fitDraw() {
+        if (aboveStatusBar) return
+        val v = drawView ?: return
+        val p = v.layoutParams as WindowManager.LayoutParams
+        val want = drawHeight()
+        shrinkJob?.cancel()
+        if (want >= p.height) {           // growing: at once, before the card animates open
+            if (want != p.height) { p.height = want; runCatching { wm.updateViewLayout(v, p) } }
+        } else {                           // shrinking: after the close animation has played
+            shrinkJob = scope.launch {
+                kotlinx.coroutines.delay(700)
+                p.height = drawHeight(); runCatching { wm.updateViewLayout(v, p) }
+            }
         }
     }
 
