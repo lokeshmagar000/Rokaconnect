@@ -49,14 +49,14 @@ struct IslandTransferStrip: View {
             .animation(.linear(duration: 0.3), value: t.progress)
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                Text(subtitle).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                Text(subtitle).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             TransferControlButtons(t: t)
         }
         .padding(.horizontal, 12)
         .frame(height: Self.height - 8)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.08)))
         .padding(.bottom, 8)
     }
 }

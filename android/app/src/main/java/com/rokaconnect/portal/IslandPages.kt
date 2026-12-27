@@ -28,6 +28,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -48,30 +50,35 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 // ─────────────────────────────────────────────────────────────────────────────
-// The open phone island: a transfer strip while something moves, then the Devices page —
-//   battery rings (Mac · phone · earbuds) · earbuds noise control · Lock Mac / Keep Mac awake / Send files / Send photos.
+// The open phone island, laid out like the Mac's (and like Control Center):
+//   beside the camera: "Lock Mac 🔒 (camera) ☀ Keep awake" — round glass buttons in the status bar strip, so the
+//   card looks joined to the top · then two battery tiles (Mac · this phone) · then Send files / Send photos.
+//   A transfer strip shows above the tiles while something moves.
 //   (No music here: Samsung phones already show what's playing in their own pop-up.)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** The open card is drawn at 88 % — text, rings and buttons all shrink together. */
+/** The open card is drawn at 88 % — text, tiles and buttons all shrink together. */
 const val OPEN_SCALE = 0.88f
 
-/** Height of the open card's content (without the camera clearance). */
+/** Height of the open card's content (without the camera clearance): tiles 58 + gap 10 + pills 56. */
 fun pageHeight(m: IslandModel): Dp {
     val transfer = if (m.transfer.active) 58.dp else 0.dp
-    return transfer + 222.dp
+    return transfer + 124.dp
 }
 
-/** The whole open card: the transfer strip (while something moves), then the Devices page. */
+/** The whole open card: the buttons beside the camera, the transfer strip (while something moves), the Devices page. */
 @Composable
 fun OpenCard(m: IslandModel, ctx: Context, onTouch: () -> Unit) {
     val g = m.geo; val k = g.k * OPEN_SCALE
-    Column(
-        Modifier.fillMaxSize().padding(top = g.textTop + 8.dp * k, start = 16.dp * k, end = 16.dp * k, bottom = 12.dp * k),
-        verticalArrangement = Arrangement.spacedBy(10.dp * k),
-    ) {
-        if (m.transfer.active) TransferStrip(m.transfer, k, ctx, onTouch)
-        DevicesPage(m, ctx, k, onTouch)
+    Box(Modifier.fillMaxSize()) {
+        CameraSideActions(m, ctx, k, onTouch)
+        Column(
+            Modifier.fillMaxSize().padding(top = g.textTop + 8.dp * k, start = 16.dp * k, end = 16.dp * k, bottom = 12.dp * k),
+            verticalArrangement = Arrangement.spacedBy(10.dp * k),
+        ) {
+            if (m.transfer.active) TransferStrip(m.transfer, k, ctx, onTouch)
+            DevicesPage(m, ctx, k)
+        }
     }
 }
 
@@ -109,75 +116,128 @@ private fun RoundButton(icon: ImageVector, k: Float, onClick: () -> Unit) {
     }
 }
 
+/** Lock Mac and Keep awake on each side of the camera, level with it: the icons next to the camera, the names
+ *  on the outside, like the Mac island's "Lock Mac 🔒 [notch] 🔔 Ring phone". */
 @Composable
-private fun DevicesPage(m: IslandModel, ctx: Context, k: Float, onTouch: () -> Unit) {
-    val (phoneLevel, phoneCharging) = rememberPhoneBattery(ctx)
-    val macLevel = MacState.battery.value
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Your devices", color = Color.White, fontSize = (14 * k).sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        Box(Modifier.size(7.dp).clip(CircleShape).background(if (macLevel >= 0) Palette.good else Color.White.copy(alpha = 0.3f)))
-        Text(if (macLevel >= 0) "  Mac linked" else "  Not linked",
-            color = Color.White.copy(alpha = 0.6f), fontSize = (11 * k).sp)
-    }
-    Row(Modifier.fillMaxWidth()) {
-        Ring(macLevel.takeIf { it >= 0 }, MacState.charging.value, RIcons.laptop, "Mac", 0, k, Modifier.weight(1f))
-        Ring(phoneLevel, phoneCharging, RIcons.phone, "This phone", 1, k, Modifier.weight(1f))
-    }
-    // quick actions
+private fun CameraSideActions(m: IslandModel, ctx: Context, k: Float, onTouch: () -> Unit) {
+    val g = m.geo
     var awake by remember { mutableStateOf(MacState.awake.value) }
     LaunchedEffect(MacState.awake.value) { awake = MacState.awake.value }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ActionPill(RIcons.lock, "Lock Mac", false, k, Modifier.weight(1f)) { onTouch(); MacState.command(ctx, "lock") }
-        ActionPill(RIcons.sun, if (awake) "Mac awake" else "Keep awake", awake, k, Modifier.weight(1f)) {
-            onTouch(); val want = !awake; awake = want
-            MacState.command(ctx, if (want) "awake-on" else "awake-off") { ok -> if (!ok) awake = !want }
+    // where the camera is inside the card (the card is centred on it, but kept on screen)
+    val cardW = g.expW * OPEN_SCALE
+    val camX = g.pillCx - leftFor(g, cardW)
+    val half = maxOf(g.holeW / 2, 10.dp) + 8.dp            // keep clear of the camera hole
+    val size = minOf(28.dp * g.k, g.idleH - 4.dp)
+    Box(Modifier.fillMaxWidth().height(g.idleH)) {
+        // left: "Lock Mac" then the lock, ending just before the camera
+        Row(Modifier.width((camX - half).coerceAtLeast(0.dp)).fillMaxHeight(), horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically) {
+            CircleAction(RIcons.lock, "Lock Mac", false, size, k, iconFirst = false) { onTouch(); MacState.command(ctx, "lock") }
         }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ActionPill(RIcons.folder, "Send files", false, k, Modifier.weight(1f)) { m.expanded = false; m.onOpen(ACTION_PICK_FILES) }
-        ActionPill(RIcons.photo, "Send photos", false, k, Modifier.weight(1f)) { m.expanded = false; m.onOpen(ACTION_PICK_PHOTOS) }
+        // right: the sun then "Keep awake", starting just after the camera
+        Row(Modifier.offset(x = camX + half).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+            CircleAction(RIcons.sun, if (awake) "Mac awake" else "Keep awake", awake, size, k) {
+                onTouch(); val want = !awake; awake = want
+                MacState.command(ctx, if (want) "awake-on" else "awake-off") { ok -> if (!ok) awake = !want }
+            }
+        }
     }
 }
 
-/** A battery ring that fills up with a spring; green / orange / red; a dot while charging. */
+/** A round glass button with its name beside it. When on, the circle turns cream with a coral icon. */
 @Composable
-private fun Ring(level: Int?, charging: Boolean, icon: ImageVector, name: String, order: Int, k: Float, modifier: Modifier) {
+private fun CircleAction(icon: ImageVector, label: String, active: Boolean, size: Dp, k: Float, iconFirst: Boolean = true, onClick: () -> Unit) {
+    Row(Modifier.press(onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val name: @Composable () -> Unit = {
+            Text(label, color = if (active) Palette.orange else Color.White, fontSize = (11.5 * k).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        if (!iconFirst) name()
+        Box(Modifier.size(size).glassPiece(CircleShape, active), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = if (active) Palette.coral else Color.White, modifier = Modifier.size(size * 0.5f))
+        }
+        if (iconFirst) name()
+    }
+}
+
+@Composable
+private fun DevicesPage(m: IslandModel, ctx: Context, k: Float) {
+    val (phoneLevel, phoneCharging) = rememberPhoneBattery(ctx)
+    val macLevel = MacState.battery.value
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp * k)) {
+        BatteryTile(macLevel.takeIf { it >= 0 }, MacState.charging.value, RIcons.laptop, "Mac", "Not linked", 0, k, Modifier.weight(1f))
+        BatteryTile(phoneLevel, phoneCharging, RIcons.phone, "This phone", "—", 1, k, Modifier.weight(1f))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp * k)) {
+        ActionPill(RIcons.folder, "Send files", "To Mac", k, Modifier.weight(1f)) { m.expanded = false; m.onOpen(ACTION_PICK_FILES) }
+        ActionPill(RIcons.photo, "Send photos", "To Mac", k, Modifier.weight(1f)) { m.expanded = false; m.onOpen(ACTION_PICK_PHOTOS) }
+    }
+}
+
+/** A battery tile, like the Mac island's: name and percentage on top, a thin bar under it that fills when the
+ *  island opens. The bar is white, red at 20 % or less; a ⚡ while charging. */
+@Composable
+private fun BatteryTile(level: Int?, charging: Boolean, icon: ImageVector, name: String, none: String, order: Int, k: Float, modifier: Modifier) {
     val fill = remember { Animatable(0f) }
     LaunchedEffect(level) { delay(60L + order * 70L); fill.animateTo((level ?: 0) / 100f, spring(dampingRatio = 0.78f, stiffness = 120f)) }
-    val color = when { level == null -> Color.White.copy(alpha = 0.3f); level <= 20 -> Color(0xFFFF5454); level <= 40 -> Color(0xFFFF9F1A); else -> Color(0xFF34D667) }
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.size(56.dp * k), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val sw = 5.dp.toPx(); val inset = sw / 2
-                val arc = Size(size.width - sw, size.height - sw)
-                drawArc(Color.White.copy(alpha = 0.1f), 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(sw))
-                if (level != null) drawArc(color, -90f, 360f * fill.value, false, Offset(inset, inset), arc, style = Stroke(sw, cap = StrokeCap.Round))
-            }
-            Icon(icon, null, tint = Color.White.copy(alpha = if (level == null) 0.45f else 1f), modifier = Modifier.size(20.dp * k))
-            if (charging) Box(Modifier.align(Alignment.TopEnd).size(14.dp * k).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-                Text("⚡", fontSize = (8 * k).sp, color = Color.Black)
+    val bar = if ((level ?: 100) <= 20) Color(0xFFFF5454) else Color.White
+    val shape = RoundedCornerShape(29.dp * k)
+    Column(modifier.height(58.dp * k).glassPiece(shape).padding(horizontal = 16.dp * k, vertical = 9.dp * k),
+        verticalArrangement = Arrangement.SpaceBetween) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(name, color = Color.White, fontSize = (13 * k).sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (charging) Text("⚡", fontSize = (10 * k).sp, color = Color.White)
+            Text(level?.let { "$it%" } ?: none, color = Color.White.copy(alpha = if (level == null) 0.6f else 1f),
+                fontSize = ((if (level == null) 11f else 13f) * k).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(15.dp * k))
+            Spacer(Modifier.width(8.dp * k))
+            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f))) {
+                if (level != null) Box(Modifier.fillMaxWidth(fill.value.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(bar))
             }
         }
-        Text(level?.let { "$it%" } ?: "—", color = Color.White, fontSize = (13 * k).sp, fontWeight = FontWeight.Bold)
-        Text(name, color = Color.White.copy(alpha = 0.55f), fontSize = (10 * k).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** Off · Noise cancelling · Ambient, with the highlight sliding to the picked one. */
+/** A quick action, like Control Center's Wi-Fi tile: an icon circle, a title and a small line under it. */
 @Composable
-private fun ActionPill(icon: ImageVector, title: String, active: Boolean, k: Float, modifier: Modifier, onClick: () -> Unit) {
+private fun ActionPill(icon: ImageVector, title: String, subtitle: String, k: Float, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(28.dp * k)
     Row(
-        modifier.height(36.dp * k).clip(RoundedCornerShape(12.dp))
-            .background(if (active) Palette.coral.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f))
-            .border(1.dp, if (active) Palette.coral.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
-            .press(onClick),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+        modifier.height(56.dp * k).glassPiece(shape).press(onClick).padding(start = 11.dp * k, end = 8.dp * k),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = if (active) Palette.cream else Color.White, modifier = Modifier.size(15.dp * k))
-        Spacer(Modifier.width(6.dp))
-        Text(title, color = if (active) Palette.cream else Color.White, fontSize = (12 * k).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Box(Modifier.size(32.dp * k).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))
+            .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(15.dp * k))
+        }
+        Spacer(Modifier.width(9.dp * k))
+        Column {
+            Text(title, color = Color.White, fontSize = (12.5 * k).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(subtitle, color = Color.White.copy(alpha = 0.8f), fontSize = (11 * k).sp, maxLines = 1)
+        }
     }
 }
+
+/** Control Center-style glass on the black island: a frosted fill, a soft glow just inside the edge, and a thin rim
+ *  that is brightest at the top-left and bottom-right corners (like the Mac island's tiles). Android can't blur what
+ *  is behind a floating overlay on every phone, so the glass is drawn, not blurred. */
+private fun Modifier.glassPiece(shape: androidx.compose.ui.graphics.Shape, active: Boolean = false): Modifier =
+    this.clip(shape)
+        .background(if (active) Palette.cream else Color.White.copy(alpha = 0.13f))
+        .drawWithContent {
+            drawContent()
+            if (!active) {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                // the inner glow: a few soft strokes, widest and faintest first (clipped to the shape)
+                for ((w, a) in listOf(10f to 0.05f, 6f to 0.06f, 3f to 0.07f))
+                    drawOutline(outline, Color.White.copy(alpha = a), style = Stroke(w.dp.toPx()))
+            }
+        }
+        .border(1.2.dp, Brush.linearGradient(
+            0f to Color.White.copy(alpha = 0.9f), 0.4f to Color.White.copy(alpha = 0.45f),
+            0.6f to Color.White.copy(alpha = 0.45f), 1f to Color.White.copy(alpha = 0.8f)), shape)
 
 @Composable
 private fun Modifier.press(onClick: () -> Unit): Modifier {

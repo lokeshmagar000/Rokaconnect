@@ -145,6 +145,12 @@ final class TransferHub: ObservableObject {
         }
     }
 
+    /// The phone's live line is still open: it counts as online (it only checks in every 30 s while the line is up,
+    /// to save its battery — without this the island said "Not linked" between check-ins).
+    func phoneAlive(_ name: String) {
+        if let i = appPeers.firstIndex(where: { $0.name == name }) { appPeers[i].lastSeen = Date() }
+    }
+
     /// Island → Devices → "Ring phone": the phone rings loudly on its next check-in (a few seconds; instantly-ish by cable).
     @Published private(set) var ringRequested: Set<String> = []
     func ring(_ phone: AppPeer) { ringRequested.insert(phone.name); EdgeWatch.shared.push(["e": "files"]) }   // phone checks in now

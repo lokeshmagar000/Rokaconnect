@@ -5,6 +5,11 @@ swift build -c release
 APP=build/Rokaconnect.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Rokaconnect "$APP/Contents/MacOS/"
+# SwiftPM stamps the binary as built with the 14.2 SDK (the minimum macOS). macOS 26+ then runs it as an old app:
+# it reports Reduce transparency and Increase contrast as on, and all Liquid Glass draws flat grey.
+# Stamp the SDK it was really built with (minimum macOS stays 14.2).
+SDKV=$(xcrun --sdk macosx --show-sdk-version)
+vtool -set-build-version macos 14.2 "$SDKV" -replace -output "$APP/Contents/MacOS/Rokaconnect" "$APP/Contents/MacOS/Rokaconnect"
 cp AppIcon.icns "$APP/Contents/Resources/"
 printf 'Share with Android uses message formats and constants from Google projects licensed under Apache License 2.0:\n  https://github.com/google/nearby\n  https://github.com/google/ukey2\n' > "$APP/Contents/Resources/NOTICE-Android-Sharing.txt"
 cat > "$APP/Contents/Info.plist" <<P

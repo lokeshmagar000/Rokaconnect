@@ -16,16 +16,85 @@ final class IslandState: ObservableObject {
 enum IslandMetrics {
     static let ear: CGFloat = 6
     static let compactSide: CGFloat = 27
-    /// The open island is drawn at 90 % — everything in it (text, rings, buttons) shrinks together.
-    static let openScale: CGFloat = 0.9
-    static func expandedWidth(notch: CGFloat) -> CGFloat { max(333, notch + 180) }
+    /// Drawn at full size: the tiles use Control Center's own measurements (62 pt tiles, 34 pt icon circles).
+    static let openScale: CGFloat = 1
+    static func expandedWidth(notch: CGFloat) -> CGFloat { max(400, notch + 200) }
     /// Open island height: the Devices widget, just below the notch.
-    static func expandedHeight(notch: CGFloat, buds: Bool = false, strip: Bool = false) -> CGFloat {
-        notch + 236 + (buds ? 50 : 0) + (strip ? IslandTransferStrip.height : 0)      // + the earbuds noise-control row, + a file arriving (Pause / Cancel)
+    static func expandedHeight(notch: CGFloat, strip: Bool = false) -> CGFloat {
+        notch + 162 + (strip ? IslandTransferStrip.height : 0)      // battery tiles + 1 row of actions, + a file arriving (Pause / Cancel)
     }
 }
 
 // MARK: - Shape
+
+/// The open island's outline, fitted to the camera notch: it runs down both sides of the notch, turns outward
+/// along the bottom of the menu bar, then goes round the panel below. So the panel hangs from the notch itself,
+/// with no black bar across the menu bar. Nothing is filled: each tile carries its own glass.
+struct NotchOutline: Shape {
+    var notchWidth: CGFloat
+    var notchHeight: CGFloat
+    var bottomRadius: CGFloat
+    var ear: CGFloat
+    var turn: CGFloat = 10         // the notch's bottom corner, where the line turns outward
+    var gap: CGFloat = 1           // the line runs just outside the notch, so all of it shows next to the black
+    var corner: CGFloat = 20       // the panel's top corners
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let mid = r.midX, n = notchWidth / 2 + gap, H = notchHeight
+        let L = r.minX + ear, R = r.maxX - ear
+        let br = min(bottomRadius, (r.maxY - H) / 2, (R - L) / 2), c = min(corner, (r.maxY - H) / 2)
+        let turn = min(self.turn, H)
+        // left: straight down beside the notch (the notch has no flare), out along the menu bar's bottom
+        p.move(to: CGPoint(x: mid - n, y: r.minY))
+        p.addLine(to: CGPoint(x: mid - n, y: H - turn))
+        p.addQuadCurve(to: CGPoint(x: mid - n - turn, y: H), control: CGPoint(x: mid - n, y: H))
+        p.addLine(to: CGPoint(x: L + c, y: H))
+        p.addQuadCurve(to: CGPoint(x: L, y: H + c), control: CGPoint(x: L, y: H))
+        // round the panel
+        p.addLine(to: CGPoint(x: L, y: r.maxY - br))
+        p.addQuadCurve(to: CGPoint(x: L + br, y: r.maxY), control: CGPoint(x: L, y: r.maxY))
+        p.addLine(to: CGPoint(x: R - br, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: R, y: r.maxY - br), control: CGPoint(x: R, y: r.maxY))
+        p.addLine(to: CGPoint(x: R, y: H + c))
+        // right: back in along the menu bar's bottom and up the notch's other side
+        p.addQuadCurve(to: CGPoint(x: R - c, y: H), control: CGPoint(x: R, y: H))
+        p.addLine(to: CGPoint(x: mid + n + turn, y: H))
+        p.addQuadCurve(to: CGPoint(x: mid + n, y: H - turn), control: CGPoint(x: mid + n, y: H))
+        p.addLine(to: CGPoint(x: mid + n, y: r.minY))
+        return p
+    }
+}
+
+
+/// The open island's outline when it is attached to the top of the screen, like the Dynamic Island grown wide:
+/// it starts at the screen's top edge with a small inward curve (the "ear"), runs down both sides and round the
+/// bottom. No line along the top, so the island looks joined to the menu bar and the notch, not hung below it.
+struct TopOutline: Shape {
+    var bottomRadius: CGFloat
+    var ear: CGFloat
+    func path(in r: CGRect) -> Path {
+        let e = ear, br = min(bottomRadius, (r.height - e) / 2, (r.width - 2 * e) / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.minX + e, y: r.minY + e), control: CGPoint(x: r.minX + e, y: r.minY))
+        p.addLine(to: CGPoint(x: r.minX + e, y: r.maxY - br))
+        p.addQuadCurve(to: CGPoint(x: r.minX + e + br, y: r.maxY), control: CGPoint(x: r.minX + e, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX - e - br, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - e, y: r.maxY - br), control: CGPoint(x: r.maxX - e, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX - e, y: r.minY + e))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.maxX - e, y: r.minY))
+        return p
+    }
+}
+
+/// A strong behind-window frost for the menu bar strip, so the menu words behind it can't be read.
+/// Uses the same see-through blur as the tiles (see TunedGlassView) on macOS 26+, the system blur before.
+struct MenuStripFrost: View {
+    var body: some View {
+        if #available(macOS 26, *) { AppKitGlass(cornerRadius: 0, clear: true, controlCenter: true) }
+        else { PieceBlur(cornerRadius: 0) }
+    }
+}
 
 struct IslandShape: Shape {
     var bottomRadius: CGFloat
@@ -122,38 +191,72 @@ struct IslandView: View {
     var fullOpenSize: CGSize {
         let w = IslandMetrics.expandedWidth(notch: state.notchWidth) + 2 * IslandMetrics.ear
         if hub.consent != nil { return CGSize(width: w, height: state.notchHeight + 104) }
-        return CGSize(width: w, height: IslandMetrics.expandedHeight(notch: state.notchHeight, buds: buds.name != nil, strip: hub.stripTransfer != nil))
+        return CGSize(width: w, height: IslandMetrics.expandedHeight(notch: state.notchHeight, strip: hub.stripTransfer != nil))
     }
 
 
-    var light: Bool { settings.theme == .light && state.expanded && !state.welcome }
-    var glassTint: Color {
-        if state.welcome { return .black.opacity(0.15) }
+    /// Liquid Glass looks like Control Center (white on dark glass) in both Light and Dark mode; Light forces a light look.
+    /// The welcome card and the collapsed pill always sit on black, so they keep white text.
+    var scheme: ColorScheme {
+        if state.welcome || !state.expanded { return .dark }
         switch settings.theme {
-        case .glass: return .black.opacity(0.1)
-        case .dark: return .black.opacity(0.5)
-        case .light: return .white.opacity(0.45)
+        case .glass: return .dark          // like Control Center: white text on dark glass in Light and Dark mode
+        case .light: return .light
+        case .dark: return .dark
         }
     }
-    /// How dark the bottom of the open island is (the top always fades from notch-black).
-    var topFadeEnd: Double {
-        if settings.theme == .light && !state.welcome { return 0 }
-        return settings.backgroundBlur ? 0 : 0.35
+    /// No tint: Apple's own glass. "Dark" adds a little darkening; Background Blur off makes it less see-through.
+    var glassTint: Color? {
+        if state.welcome { return .black.opacity(0.15) }
+        if settings.theme == .dark { return .black.opacity(0.35) }
+        return settings.backgroundBlur ? nil : (scheme == .dark ? Color.black.opacity(0.45) : Color.white.opacity(0.55))
     }
-    var fg: Color { light ? .black : .white }
 
     var body: some View {
-        let shape = IslandShape(bottomRadius: state.expanded || state.welcome ? 24 : 10, ear: IslandMetrics.ear)
+        let shape = IslandShape(bottomRadius: state.expanded ? 40 : (state.welcome ? 24 : 10), ear: IslandMetrics.ear)
         let open = state.expanded || state.welcome
         ZStack(alignment: .top) {
-            // Always real Liquid Glass. The collapsed pill is solid black so it melts into the physical notch;
-            // when open, the black fades out downward and the glass shows through.
-            GlassBackground(shape: shape, tint: glassTint, clear: settings.theme == .glass)
-            shape.fill(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.85), location: 0.2),
-                                              .init(color: .black.opacity(topFadeEnd), location: 1)],
-                                      startPoint: .top, endPoint: .bottom))
-                .opacity(open ? 1 : 0)
-            shape.fill(.black).opacity(open ? 0 : 1)
+            if open && !state.welcome {
+                // the open island is an outline around Control Center-style tiles. Behind them, like Control Center
+                // (its "ControlsBlur_Darken" layer), only a soft shade with no edge: on a white screen it keeps the
+                // white text readable (Control Center itself darkens a white screen to about 85 % there). No blur.
+                // the outline starts at the top of the screen (Lock Mac and Ring phone sit beside the notch, in the
+                // menu bar strip), so the island looks joined to the top
+                IslandShape(bottomRadius: 40, ear: IslandMetrics.ear)
+                    .fill(Color.black.opacity(0.16))
+                    .blur(radius: 16)
+                // the menu bar strip beside the notch: frosted, so the menu words of the app in front ("Help" …)
+                // don't show through behind Lock Mac and Ring phone. It fades out at its bottom edge (no hard bar).
+                MenuStripFrost()
+                    .frame(height: state.notchHeight + 6)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7),
+                                                 .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .padding(.horizontal, IslandMetrics.ear + 1)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                TopOutline(bottomRadius: 40, ear: IslandMetrics.ear)
+                    .stroke(Color.white.opacity(scheme == .light ? 0.6 : 0.5), lineWidth: 1)
+                    .padding(.horizontal, 0.5).padding(.bottom, 0.5)
+            } else {
+                GlassBackground(shape: shape, tint: glassTint)
+            }
+            // welcome card: black from the notch down, fading into the glass
+            shape.fill(LinearGradient(colors: [.black, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+                .opacity(state.welcome ? 1 : 0)
+            // collapsed with nothing to show: solid black, one with the camera notch. With a live activity beside it
+            // (charging, AirPods, a transfer) the notch stays black and the parts beside it are Control Center-style
+            // glass, not a black bar across the menu bar (its top edge runs off the screen, so only the bottom is round)
+            ZStack(alignment: .top) {
+                if live != .none {
+                    ControlGlass(cornerRadius: 12).padding(.horizontal, IslandMetrics.ear).padding(.top, -14)
+                        .transition(.opacity)
+                }
+                IslandShape(bottomRadius: 10, ear: IslandMetrics.ear).fill(.black)
+                    .frame(width: state.notchWidth + 2 * IslandMetrics.ear)
+            }
+            .opacity(open ? 0 : 1)
+                // opening: the black goes at once (Control Center shows no dark box growing); closing: it comes back
+                // only as the shape reaches the notch
+                .animation(open ? .easeOut(duration: 0.05) : .easeIn(duration: 0.1).delay(0.06), value: open)
             Group {
                 if state.welcome { WelcomeCard(notch: state.notchHeight).transition(.opacity) }
                 else if state.expanded {
@@ -165,8 +268,13 @@ struct IslandView: View {
                         .scaleEffect(IslandMetrics.openScale, anchor: .top)
                         .offset(y: state.notchHeight * (1 - IslandMetrics.openScale))
                         .frame(width: openSize.width - 2 * IslandMetrics.ear, height: openSize.height, alignment: .top)
-                        .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.1)),
-                                                removal: .opacity.animation(.easeIn(duration: 0.08))))
+                        // like Control Center (measured from a 60 fps recording): opens in ~0.2 s from 90 % size,
+                        // blurred to sharp, anchored at the top; closes in ~0.12 s with a slight shrink and blur
+                        .transition(.asymmetric(
+                            insertion: .modifier(active: CCAppear(on: false, scale: 0.9), identity: CCAppear(on: true, scale: 0.9))
+                                .animation(.spring(response: 0.3, dampingFraction: 0.86).delay(0.04)),
+                            removal: .modifier(active: CCAppear(on: false, scale: 0.96), identity: CCAppear(on: true, scale: 0.96))
+                                .animation(.easeIn(duration: 0.12))))
                 }
                 else {
                     compact.transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.14)),
@@ -194,15 +302,12 @@ struct IslandView: View {
         .simultaneousGesture(DragGesture(minimumDistance: 0)
             .onChanged { _ in if !pressed { pressed = true; NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) } }
             .onEnded { _ in pressed = false })
-        .onChange(of: state.expanded) { _, open in
-            guard open, !reduceMotion else { return }   // no bounce when Reduce motion is on
-            pop = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { pop = false }
-        }
-        .foregroundStyle(fg)
+        // (the open island used to pop here; Control Center opens without a bounce, so it no longer does)
+        .foregroundStyle(.primary)
+        .environment(\.colorScheme, scheme)
         .animation(DS.motion(.spring(response: 0.42, dampingFraction: 0.9), reduce: reduceMotion), value: hub.consent?.id)
-        // opening: a gentle bounce · closing: a softer settle
-        .animation(DS.motion(state.expanded ? .spring(response: 0.42, dampingFraction: 0.72) : .spring(response: 0.38, dampingFraction: 0.8), reduce: reduceMotion), value: state.expanded)
+        // opening: Control Center's quick, settled spring (no overshoot) · closing: a short ease-in, as measured
+        .animation(DS.motion(state.expanded ? .spring(response: 0.3, dampingFraction: 0.86) : .easeIn(duration: 0.13), reduce: reduceMotion), value: state.expanded)
         .animation(DS.motion(.spring(response: 0.5, dampingFraction: 0.9), reduce: reduceMotion), value: state.welcome)
         .animation(DS.motion(.spring(response: 0.4, dampingFraction: 0.75), reduce: reduceMotion), value: live)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -262,11 +367,13 @@ struct IslandView: View {
                 ConsentCard(consent: c).padding(.top, state.notchHeight + 8).frame(maxHeight: .infinity, alignment: .top)
             } else {
                 ZStack(alignment: .top) {
-                    ears                                                         // date and time beside the notch
-                    DevicesCard(power: power, airpods: airpods, galaxy: buds, collapse: { (NSApp.delegate as? AppDelegate)?.collapseIsland() })
-                        .padding(.top, state.notchHeight + 8 + (hub.stripTransfer != nil ? IslandTransferStrip.height : 0))
+                    // Lock Mac and Ring phone: round buttons beside the notch, in the menu bar strip
+                    NotchSideActions(notchWidth: state.notchWidth, notchHeight: state.notchHeight,
+                                     collapse: { (NSApp.delegate as? AppDelegate)?.collapseIsland() })
+                    DevicesCard(power: power, collapse: { (NSApp.delegate as? AppDelegate)?.collapseIsland() })
+                        .padding(.top, state.notchHeight + 12 + (hub.stripTransfer != nil ? IslandTransferStrip.height : 0))
                     // a file is arriving: its progress, Pause and Cancel sit at the top of the open island
-                    if let t = hub.stripTransfer { IslandTransferStrip(t: t).padding(.top, state.notchHeight + 8).transition(.opacity) }
+                    if let t = hub.stripTransfer { IslandTransferStrip(t: t).padding(.top, state.notchHeight + 12).transition(.opacity) }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
                 .clipped()
@@ -276,20 +383,6 @@ struct IslandView: View {
         .padding(.bottom, 10)
     }
 
-    /// Date on the left of the notch, the time on the right.
-    var ears: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { c in
-            HStack(spacing: 0) {
-                Text(c.date, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated))
-                    .frame(maxWidth: .infinity)
-                Color.clear.frame(width: state.notchWidth)
-                Text(c.date, format: .dateTime.hour().minute())
-                    .frame(maxWidth: .infinity)
-            }
-            .font(.system(size: 11, weight: .semibold))
-            .frame(height: state.notchHeight)
-        }
-    }
 
     var podsIcon: String { (airpods.device?.name ?? "").localizedCaseInsensitiveContains("buds") ? "earbuds" : "airpods" }
     func podsLevel(_ d: BTDevice) -> Int { d.single ?? min(d.left ?? d.right ?? 100, d.right ?? d.left ?? 100) }
@@ -298,5 +391,17 @@ struct IslandView: View {
         if let l = d.left { parts.append("L\(l)") }
         if let r = d.right { parts.append("R\(r)") }
         return parts.isEmpty ? "\(podsLevel(d))%" : parts.joined(separator: " ") + "%"
+    }
+}
+
+/// The open island's appear / disappear, measured from Control Center: fade, scale from the top, blur to sharp.
+struct CCAppear: ViewModifier {
+    var on: Bool
+    var scale: CGFloat
+    func body(content: Content) -> some View {
+        content
+            .opacity(on ? 1 : 0)
+            .scaleEffect(on ? 1 : scale, anchor: .top)
+            .blur(radius: on ? 0 : 6)
     }
 }

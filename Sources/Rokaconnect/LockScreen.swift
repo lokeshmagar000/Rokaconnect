@@ -45,7 +45,10 @@ struct LockIslandView: View {
         let open = model.phase == .unlocked
         let showWord = model.locking ? model.phase == .locked : open
         ZStack(alignment: .top) {
-            IslandShape(bottomRadius: 10, ear: e).fill(.black)               // melts into the real notch
+            // the notch stays black; beside it, Control Center-style glass instead of a black bar
+            ControlGlass(cornerRadius: 12).padding(.horizontal, e).padding(.top, -14)
+                .opacity(showIcon ? 1 : 0)
+            IslandShape(bottomRadius: 10, ear: e).fill(.black).frame(width: notchWidth + 2 * e)
             HStack(spacing: 0) {
                 Image(systemName: open ? "lock.open.fill" : "lock.fill")
                     .font(.system(size: 13, weight: .semibold))
@@ -130,9 +133,26 @@ struct LockHUDView: View {
     var body: some View {
         let e = IslandMetrics.ear
         let w: CGFloat = open ? max(notchWidth + 2 * e + 40, 236) : model.mainWidth
-        let h: CGFloat = open ? notchHeight + 136 : notchHeight
+        let h: CGFloat = open ? notchHeight + 156 : notchHeight
         ZStack(alignment: .top) {
-            IslandShape(bottomRadius: open ? 30 : 10, ear: e).fill(.black)          // melts into the real notch
+            // closed: black, one with the real notch. Open: like the open island — an outline joined to the top of
+            // the screen (no black bar across the menu bar) around one Control Center-style glass card
+            IslandShape(bottomRadius: 10, ear: e).fill(.black)
+                .opacity(open ? 0 : 1)
+                .animation(open ? .easeOut(duration: 0.05) : .easeIn(duration: 0.1).delay(0.06), value: open)
+            if open {
+                // the same look as the open island: a soft shade (keeps white text readable on a white screen) and
+                // an outline that starts at the top of the screen, so the card looks joined to the top
+                IslandShape(bottomRadius: 30, ear: e).fill(Color.black.opacity(0.16)).blur(radius: 12)
+                    .transition(.opacity)
+                TopOutline(bottomRadius: 30, ear: e)
+                    .stroke(Color.white.opacity(0.5), lineWidth: 1)
+                    .padding(.horizontal, 0.5).padding(.bottom, 0.5)
+                    .transition(.opacity)
+                ControlGlass(cornerRadius: 22)
+                    .padding(.horizontal, e + 10).padding(.top, notchHeight + 10).padding(.bottom, 10)
+                    .transition(.modifier(active: CCAppear(on: false, scale: 0.9), identity: CCAppear(on: true, scale: 0.9)))
+            }
             VStack(spacing: 10) {
                 ZStack { model.style == .glow ? AnyView(glow) : AnyView(face) }
                     .frame(width: 66, height: 66)
@@ -140,17 +160,16 @@ struct LockHUDView: View {
                     Text(title).font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(done && !model.locking ? Color.green : .white)
                         .contentTransition(.opacity)
-                    Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                    Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
                 }
                 .lineLimit(1)
             }
-            .padding(.top, notchHeight + 12)
-            .opacity(open ? 1 : 0)
-            .scaleEffect(open ? 1 : 0.6, anchor: .top)
+            .padding(.top, notchHeight + 22)
+            .modifier(CCAppear(on: open, scale: 0.9))                     // fade + grow + un-blur, as Control Center
         }
         .frame(width: w, height: h)
         .clipShape(IslandShape(bottomRadius: open ? 30 : 10, ear: e))
-        .animation(DS.motion(open ? .spring(response: 0.45, dampingFraction: 0.68) : .spring(response: 0.4, dampingFraction: 0.88), reduce: reduceMotion), value: open)
+        .animation(DS.motion(open ? .spring(response: 0.3, dampingFraction: 0.86) : .easeIn(duration: 0.13), reduce: reduceMotion), value: open)
         .animation(DS.motion(.spring(response: 0.35, dampingFraction: 0.6), reduce: reduceMotion), value: done)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear { spin = true }

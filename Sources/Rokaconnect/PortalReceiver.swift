@@ -338,9 +338,11 @@ final class PortalReceiver: ObservableObject {
                                                                 battery: hdr.battery, charging: hdr.charging, side: hdr.side, fx: hdr.fx, fxAt: hdr.fxAt) }
         let id = EdgeWatch.shared.add(conn, key)
         defer { EdgeWatch.shared.remove(id) }
+        let phone = hdr.from.isEmpty ? "Phone" : hdr.from
         while true {
             try await conn.sendFrame(Data(#"{"e":"ping"}"#.utf8), key)
             watch.touch()
+            await MainActor.run { TransferHub.shared.phoneAlive(phone) }      // line still up → still linked
             try await Task.sleep(nanoseconds: 8_000_000_000)
         }
     }

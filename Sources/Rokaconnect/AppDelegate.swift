@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.level = .statusBar + 1
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.ignoresMouseEvents = true          // let clicks reach the menu bar until the island is open
-        panel.appearance = NSAppearance(named: .darkAqua)   // keep the glass dark so white text stays readable
+        // no fixed appearance: the open island's glass follows the Mac's Light / Dark mode (IslandView picks per theme)
         let host = NSHostingView(rootView: IslandView(state: state, power: power, airpods: airpods, buds: buds))
         panel.contentView = host
         reposition()
@@ -210,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if s.expanded && islandPinned { collapseWork?.cancel(); collapseWork = nil; return }
         if s.expanded {
             let w = IslandMetrics.expandedWidth(notch: s.notchWidth) + 2 * IslandMetrics.ear + 40
-            let h = IslandMetrics.expandedHeight(notch: s.notchHeight, buds: buds.name != nil, strip: TransferHub.shared.stripTransfer != nil) + 24
+            let h = IslandMetrics.expandedHeight(notch: s.notchHeight, strip: TransferHub.shared.stripTransfer != nil) + 24
             if hit(width: w, height: h) { collapseWork?.cancel(); collapseWork = nil }
             else if collapseWork == nil {
                 let work = DispatchWorkItem { [weak self] in
@@ -293,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !screenLocked else { return }               // screen changes during lock are redone at unlock
         defer { applyCorners() }
         guard let screen = NSScreen.main else { return }
-        let w: CGFloat = 520, h: CGFloat = 340       // room for the tallest open island (Devices with earbuds + a transfer)
+        let w: CGFloat = 520, h: CGFloat = 380       // room for the tallest open island (Devices + a file arriving)
         panel.setFrame(NSRect(x: screen.frame.midX - w/2, y: screen.frame.maxY - h, width: w, height: h), display: true)
     }
 
